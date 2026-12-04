@@ -1,0 +1,29 @@
+// Цю адресу щохвилини відкриває cron-job.org: функція надсилає нагадування, час яких настав.
+// Ця ж адреса з ?setup=1 один раз підключає бота до Telegram (вебхук).
+const { fireDue, tg } = require('./_reminders');
+
+module.exports = async (req, res) => {
+  const secret = process.env.REMINDER_SECRET;
+  if (!secret || req.query.key !== secret) return res.status(401).json({ ok: false });
+
+  if (req.query.setup) {
+    const url = `https://${req.headers.host}/api/reminder-bot`;
+    const r = await tg('setWebhook', { url, secret_token: secret, allowed_updates: ['message'] });
+    await tg('setMyCommands', {
+      commands: [
+        { command: 'list', description: 'Усі нагадування' },
+        { command: 'del', description: 'Видалити: /del 3' },
+        { command: 'help', description: 'Як писати нагадування' },
+      ],
+    });
+    return res.status(200).json({ webhook: url, telegram: r });
+  }
+
+  try {
+    const sent = await fireDue(Date.now());
+    return res.status(200).json({ ok: true, sent });
+  } catch (e) {
+    console.error(e);
+    return res.status(500).json({ ok: false, error: String(e.message || e) });
+  }
+};
