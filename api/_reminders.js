@@ -328,4 +328,4 @@ function verifyInitData(initData, maxAgeSec = 7 * 86400) {
 const isAdmin = (chatId) => String(chatId) === String(process.env.ADMIN_CHAT_ID || '').trim();
 const isAllowed = (chatId) => !ALLOWED.length || ALLOWED.includes(String(chatId));
 
-module.exports = { parse, fmt, send, edit, tg, getReminder, updateReminder, setPendingEdit, getPendingEdit, clearPendingEdit, escapeHtml, addReminder, listReminders, listAll, removeReminder, fireDue, isAllowed, isAdmin, verifyInitData };
+module.exports = { redis, parse, fmt, send, edit, tg, getReminder, updateReminder, setPendingEdit, getPendingEdit, clearPendingEdit, escapeHtml, addReminder, listReminders, listAll, removeReminder, fireDue, isAllowed, isAdmin, verifyInitData };

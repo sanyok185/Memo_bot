@@ -2,7 +2,7 @@
 const {
   parse, fmt, send, edit, tg, escapeHtml,
   addReminder, getReminder, updateReminder, listReminders, listAll, removeReminder,
-  setPendingEdit, getPendingEdit, clearPendingEdit, isAllowed, isAdmin,
+  setPendingEdit, getPendingEdit, clearPendingEdit, isAllowed, isAdmin, redis,
 } = require('./_reminders');
 
 const HELP = [
@@ -50,6 +50,15 @@ async function handleMessage(msg) {
   if (!isAllowed(chatId)) {
     if (text.startsWith('/start')) await send(chatId, `Цей бот приватний. Твій chat id: <code>${chatId}</code>`);
     return;
+  }
+
+  // Кнопка біля поля вводу одразу відкриває застосунок (ставимо саме для цього чату, щоб Telegram оновив її одразу)
+  if (appUrl && (text.startsWith('/start') || !(await redis('GET', `rem:menu:${chatId}`)))) {
+    const r = await tg('setChatMenuButton', {
+      chat_id: chatId,
+      menu_button: { type: 'web_app', text: 'Нагадування', web_app: { url: appUrl } },
+    });
+    if (r.ok) await redis('SET', `rem:menu:${chatId}`, appUrl);
   }
 
   const [cmd, arg] = text.split(/\s+/);
