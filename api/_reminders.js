@@ -38,8 +38,17 @@ async function tg(method, payload) {
   return r.json();
 }
 
-const send = (chatId, text) =>
-  tg('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true });
+const send = (chatId, text, keyboard) =>
+  tg('sendMessage', {
+    chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true,
+    ...(keyboard ? { reply_markup: { inline_keyboard: keyboard } } : {}),
+  });
+
+const edit = (chatId, messageId, text, keyboard) =>
+  tg('editMessageText', {
+    chat_id: chatId, message_id: messageId, text, parse_mode: 'HTML', disable_web_page_preview: true,
+    reply_markup: { inline_keyboard: keyboard || [] },
+  });
 
 const escapeHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -242,6 +251,22 @@ async function listReminders(chatId) {
     .sort((a, b) => a.due - b.due);
 }
 
+async function getReminder(id) {
+  const raw = await redis('GET', `rem:${id}`);
+  return raw ? { id: Number(id), ...JSON.parse(raw) } : null;
+}
+
+async function updateReminder(r) {
+  const { id, ...data } = r;
+  await redis('SET', `rem:${id}`, JSON.stringify(data));
+  await redis('ZADD', 'rem:due', data.due, id);
+}
+
+// Очікування нового тексту/часу після кнопки «Змінити» (діє 15 хвилин)
+const setPendingEdit = (chatId, id) => redis('SET', `rem:edit:${chatId}`, id, 'EX', 900);
+const getPendingEdit = (chatId) => redis('GET', `rem:edit:${chatId}`);
+const clearPendingEdit = (chatId) => redis('DEL', `rem:edit:${chatId}`);
+
 // Усі нагадування всіх користувачів, від найближчого
 async function listAll() {
   const ids = (await redis('ZRANGE', 'rem:due', 0, -1)) || [];
@@ -286,4 +311,4 @@ async function fireDue(nowMs) {
 const isAdmin = (chatId) => String(chatId) === String(process.env.ADMIN_CHAT_ID || '').trim();
 const isAllowed = (chatId) => !ALLOWED.length || ALLOWED.includes(String(chatId));
 
-module.exports = { parse, fmt, send, tg, escapeHtml, addReminder, listReminders, listAll, removeReminder, fireDue, isAllowed, isAdmin };
+module.exports = { parse, fmt, send, edit, tg, getReminder, updateReminder, setPendingEdit, getPendingEdit, clearPendingEdit, escapeHtml, addReminder, listReminders, listAll, removeReminder, fireDue, isAllowed, isAdmin };

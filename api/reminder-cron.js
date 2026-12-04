@@ -8,11 +8,11 @@ module.exports = async (req, res) => {
 
   if (req.query.setup) {
     const url = `https://${req.headers.host}/api/reminder-bot`;
-    const r = await tg('setWebhook', { url, secret_token: secret, allowed_updates: ['message'] });
+    const r = await tg('setWebhook', { url, secret_token: secret, allowed_updates: ['message', 'callback_query'] });
     await tg('setMyCommands', {
       commands: [
         { command: 'list', description: 'Усі нагадування' },
-        { command: 'del', description: 'Видалити: /del 3' },
+        { command: 'cancel', description: 'Скасувати зміну' },
         { command: 'help', description: 'Як писати нагадування' },
         { command: 'all', description: 'Нагадування всіх (для власника)' },
       ],
