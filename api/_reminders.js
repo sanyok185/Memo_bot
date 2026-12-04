@@ -159,6 +159,13 @@ function parse(input, nowMs) {
   const tm = take(rx(`${B}${PREP}(\\d{1,2}):(\\d{2})${E}${PART}`));
   if (tm) { h = adjustHour(+tm[1], tm[3]); mi = +tm[2]; }
 
+  // «в 12 50» / «12 50 купити …» — час через пробіл, як зручно писати з телефону
+  if (h === null) {
+    const re = rx(`(?:^\\s*|${B}(?:в|у|о|об|на)\\s+)(\\d{1,2})\\s+(\\d{2})${E}${PART}`);
+    const m = rest.match(re);
+    if (m && +m[1] <= 23 && +m[2] <= 59) { take(re); h = adjustHour(+m[1], m[3]); mi = +m[2]; }
+  }
+
   // «о 11.30» — це точно час, а не дата
   if (h === null) {
     const o = take(rx(`${B}(?:о|об)\\s+(\\d{1,2})\\.(\\d{2})${E}${PART}`));
