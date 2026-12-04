@@ -20,7 +20,7 @@ module.exports = async (req, res) => {
       ],
     });
     const menu = await tg('setChatMenuButton', {
-      menu_button: { type: 'web_app', text: 'Нагадування', web_app: { url: `https://${req.headers.host}/app/` } },
+      menu_button: { type: 'web_app', text: 'Відкрити Memo', web_app: { url: `https://${req.headers.host}/app/` } },
     });
     let ai = 'не підключено (немає GEMINI_API_KEY)';
     if (process.env.GEMINI_API_KEY) {

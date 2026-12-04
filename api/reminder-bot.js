@@ -49,7 +49,8 @@ const HELP = [
 ].join('\n');
 
 let appUrl = '';
-const appButton = () => (appUrl ? [[{ text: '📋 Відкрити нагадування', web_app: { url: appUrl } }]] : undefined);
+const MENU_TEXT = 'Відкрити Memo';
+const appButton = () => (appUrl ? [[{ text: '📋 Відкрити Memo', web_app: { url: appUrl } }]] : undefined);
 
 const short = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
@@ -191,12 +192,12 @@ async function handleMessage(msg) {
   }
 
   // Кнопка біля поля вводу одразу відкриває застосунок (ставимо саме для цього чату, щоб Telegram оновив її одразу)
-  if (appUrl && (text.startsWith('/start') || !(await redis('GET', `rem:menu:${chatId}`)))) {
+  if (appUrl && (text.startsWith('/start') || (await redis('GET', `rem:menu:${chatId}`)) !== `${appUrl}|${MENU_TEXT}`)) {
     const r = await tg('setChatMenuButton', {
       chat_id: chatId,
-      menu_button: { type: 'web_app', text: 'Нагадування', web_app: { url: appUrl } },
+      menu_button: { type: 'web_app', text: MENU_TEXT, web_app: { url: appUrl } },
     });
-    if (r.ok) await redis('SET', `rem:menu:${chatId}`, appUrl);
+    if (r.ok) await redis('SET', `rem:menu:${chatId}`, `${appUrl}|${MENU_TEXT}`);
   }
 
   const [cmd, arg] = text.split(/\s+/);
