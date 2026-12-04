@@ -258,7 +258,8 @@ function taskRow(it, isDone) {
   txt.textContent = it.text;
   const list = it.list || [];
   if (list.length) txt.insertAdjacentHTML('beforeend', `<span class="prog">${list.filter((x) => x.d).length}/${list.length}</span>`);
-  fromLine(txt, [it.from && '👤 від ' + it.from, isDone && '✅ ' + doneWhen(it.done)]);
+  // у вкладці «Завдання» автор — у заголовку групи, тож під кожним не пишемо
+  fromLine(txt, [isDone && '✅ ' + doneWhen(it.done)]);
   if (list.length && !isDone) {
     const ul = document.createElement('ul');
     ul.className = 'sub';
@@ -312,12 +313,21 @@ function render() {
   const done = doneItems.filter((d) => !!d.timed !== isTasks);
 
   if (isTasks) {
-    if (tasks.length) {
+    // Групи за тим, від кого завдання: найбільша група зверху, мої — в кінці
+    const byFrom = new Map();
+    for (const it of tasks) {
+      const k = it.from || '';
+      if (!byFrom.has(k)) byFrom.set(k, []);
+      byFrom.get(k).push(it);
+    }
+    const keys = [...byFrom.keys()].sort((a, b) => (!a) - (!b) || byFrom.get(b).length - byFrom.get(a).length);
+    const showHeads = keys.some(Boolean);
+    for (const k of keys) {
       const box = document.createElement('div');
       box.className = 'list';
-      for (const it of tasks) box.appendChild(taskRow(it, false));
-      list.appendChild(box);
-      box.style.marginBottom = '18px';
+      for (const it of byFrom.get(k)) box.appendChild(taskRow(it, false));
+      if (showHeads) section(k ? `👤 ${k}` : 'Мої', box);
+      else { list.appendChild(box); box.style.marginBottom = '18px'; }
     }
   } else {
     const groups = new Map();
