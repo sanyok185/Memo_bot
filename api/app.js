@@ -22,6 +22,10 @@ module.exports = async (req, res) => {
   const due = body.due == null ? null : Number(body.due); // null — завдання без часу
   const text = cleanText(body.text);
   const repeat = REPEATS.includes(body.repeat) ? body.repeat : null;
+  // Пункти списку: [{t, d}] (undefined — не чіпати, [] — прибрати)
+  const checklist = Array.isArray(body.list)
+    ? body.list.map((x) => ({ t: cleanText(x && x.t).slice(0, 200), d: !!(x && x.d) })).filter((x) => x.t).slice(0, 25)
+    : undefined;
   const rd = due && (repeat === 'monthly' || repeat === 'yearly') ? wall(due).d : null;
 
   try {
@@ -32,7 +36,7 @@ module.exports = async (req, res) => {
         if (!text) return fail('Напиши, про що нагадати.');
         if (due !== null && (!due || due <= Date.now())) return fail('Вибери час у майбутньому.');
         const who = [user.first_name, user.last_name].filter(Boolean).join(' ') || (user.username ? '@' + user.username : String(chatId));
-        await addReminder(chatId, due, text, who, repeat, rd);
+        await addReminder(chatId, due, text, who, repeat, rd, checklist ? { items: checklist } : {});
         break;
       }
       case 'update': {
@@ -41,12 +45,22 @@ module.exports = async (req, res) => {
         if (!text) return fail('Напиши, про що нагадати.');
         if (due !== null && (!due || due <= Date.now())) return fail('Вибери час у майбутньому.');
         const { repeat: _old, rd: _oldRd, ...rest } = r;
-        await updateReminder({ ...rest, text, due, ...(due && repeat ? { repeat, rd } : {}) });
+        const { items: _oldItems, ...rest2 } = rest;
+        await updateReminder({ ...rest2, text, due, ...(due && repeat ? { repeat, rd } : {}), ...(checklist ? { items: checklist } : {}) });
         break;
       }
       case 'done': {
         const r = await getReminder(Number(body.id));
         if (r && r.chatId === chatId && !r.done) await completeReminder(r);
+        break;
+      }
+      case 'check': {
+        const r = await getReminder(Number(body.id));
+        const i = Number(body.idx);
+        if (!r || r.chatId !== chatId || !r.items || !r.items[i]) return fail('Цього пункту вже немає.', 404);
+        r.items[i].d = !r.items[i].d;
+        if (r.items.every((x) => x.d) && !r.due) await completeReminder(r);
+        else await updateReminder(r);
         break;
       }
       case 'undo':
@@ -62,8 +76,8 @@ module.exports = async (req, res) => {
     const [items, done] = await Promise.all([listReminders(chatId), listDone(chatId)]);
     return res.status(200).json({
       ok: true,
-      items: items.map((r) => ({ id: r.id, due: r.due || null, text: r.text, from: r.from || null, repeat: r.due && r.repeat ? r.repeat : null, repeatLabel: r.due ? repeatLabel(r) : '' })),
-      done: done.map((r) => ({ id: r.id, text: r.text, from: r.from || null, done: r.done, timed: !!r.due })),
+      items: items.map((r) => ({ id: r.id, due: r.due || null, text: r.text, from: r.from || null, list: r.items || [], repeat: r.due && r.repeat ? r.repeat : null, repeatLabel: r.due ? repeatLabel(r) : '' })),
+      done: done.map((r) => ({ id: r.id, text: r.text, from: r.from || null, list: r.items || [], done: r.done, timed: !!r.due })),
     });
   } catch (e) {
     console.error(e);

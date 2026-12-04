@@ -28,7 +28,10 @@ const SCHEMA = {
       description: 'Справи без конкретного часу.',
       items: {
         type: 'OBJECT',
-        properties: { text: { type: 'STRING', description: 'Що зробити: коротко, у формі дії («Забрати посилку»).' } },
+        properties: {
+          text: { type: 'STRING', description: 'Що зробити: коротко, у формі дії («Забрати посилку», «Купити»).' },
+          items: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Пункти списку (наприклад, що саме купити). Порожньо, якщо пункт один.' },
+        },
         required: ['text'],
       },
     },
@@ -58,12 +61,15 @@ function instructions(nowWall) {
 Справи без часу («треба купити молоко», «забереш посилку?») клади в tasks, а не в reminders.
 Якщо повідомлення переслане від іншої людини — це прохання до користувача: перетвори його на дію від першої особи
 («Забереш посилку в поштоматі?» → «Забрати посилку в поштоматі», «купи хліб і молоко» → «Купити хліб і молоко»).
-Якщо в ньому кілька різних справ — зроби кілька пунктів. Якщо є час — це reminders.
+Якщо це список (покупки, речі, кілька дрібних дій однієї справи) — ОДНЕ завдання: text = загальна дія («Купити»), items = окремі пункти
+з усіма уточненнями, з великої літери («Купити яйця, сирок в паучі, пюре. Маркер тонкий чорний» → text «Купити», items [«Яйця», «Сирок в паучі», «Пюре», «Маркер тонкий чорний»]).
+Якщо пункт лише один — items порожній, а все в text («Яйця купити треба бо Ніна снідала омлет» → «Купити яйця»).
+Зовсім різні справи (купити хліб і забрати дитину) — окремі завдання. Якщо є час — це reminders.
 Якщо це не справа (привітання, питання до бота, просто розмова) — reminders = [], tasks = [] і clarify = null.
 Якщо неясно, що саме треба зробити — clarify = коротке питання.`;
 }
 
-// Повертає { reminders: [{ text, local: {y,mo,d,h,mi}, repeat, day_of_month }], tasks: [text], clarify } або null
+// Повертає { reminders: [{ text, local: {y,mo,d,h,mi}, repeat, day_of_month }], tasks: [{ text, items: [string] }], clarify } або null
 async function aiParse(message, nowWall, forwardedFrom = null) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) return null;
@@ -105,8 +111,13 @@ async function aiParse(message, nowWall, forwardedFrom = null) {
       .filter(Boolean)
       .slice(0, 10);
     const tasks = (Array.isArray(out.tasks) ? out.tasks : [])
-      .map((t) => String((t && t.text) || '').trim().slice(0, 1000))
+      .map((t) => {
+        const items = (Array.isArray(t && t.items) ? t.items : []).map((x) => String(x || '').trim().slice(0, 200)).filter(Boolean).slice(0, 25);
+        const text = String((t && t.text) || '').trim().slice(0, 1000) || (items.length ? 'Список' : '');
+        return text ? { text, items: items.length > 1 ? items : [] , one: items.length === 1 ? items[0] : null } : null;
+      })
       .filter(Boolean)
+      .map((t) => (t.one ? { text: `${t.text} ${t.one.replace(/^\p{Lu}/u, (c) => c.toLowerCase())}`, items: [] } : { text: t.text, items: t.items }))
       .slice(0, 10);
     return { reminders, tasks, clarify: out.clarify ? String(out.clarify).slice(0, 300) : null };
   } catch (e) {

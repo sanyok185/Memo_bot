@@ -497,7 +497,8 @@ async function fireDue(nowMs) {
       await redis('ZADD', 'rem:due', next, id);
       note = `\n\n🔁 ${repeatLabel(rem)} · наступне ${when(next, nowMs)}`;
     }
-    const r = await send(chatId, `⏰ <b>${escapeHtml(text)}</b>${note}`, firedButtons(id));
+    const left = (rem.items || []).filter((x) => !x.d).map((x) => `⬜️ ${escapeHtml(x.t)}`).join('\n');
+    const r = await send(chatId, `⏰ <b>${escapeHtml(text)}</b>${left ? '\n' + left : ''}${note}`, firedButtons(id));
     if (rem.repeat) { sent++; continue; }
     if (!r.ok && r.error_code !== 403 && r.error_code !== 400) {
       // Тимчасова помилка Telegram: спробуємо наступної хвилини

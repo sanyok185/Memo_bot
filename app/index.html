@@ -89,7 +89,7 @@
   .check { flex: 0 0 24px; width: 24px; height: 24px; margin: 0 10px 0 0; border-radius: 50%; border: 2px solid var(--hint);
     background: none; cursor: pointer; padding: 0; opacity: .7; }
   .check.done { background: var(--accent); border-color: var(--accent); opacity: 1; }
-  .task { display: flex; align-items: flex-start; padding: 12px 14px; position: relative; }
+  .task { display: flex; flex-wrap: wrap; align-items: flex-start; padding: 12px 14px; position: relative; }
   .task + .task::before { content: ""; position: absolute; top: 0; left: 48px; right: 0; height: 1px; background: var(--line); }
   .task .open { flex: 1; display: flex; gap: 10px; min-width: 0; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
   .switch { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; cursor: pointer; }
@@ -105,6 +105,13 @@
   .task.is-done .txt { color: var(--hint); text-decoration: line-through; }
   .task.is-done .rep { display: inline-block; width: 100%; text-decoration: none; }
   .check.done::after { content: "✓"; color: var(--accent-text); font-size: 15px; font-weight: 700; line-height: 20px; display: block; text-align: center; }
+  .sub { list-style: none; margin: 6px 0 0; padding: 0 0 0 34px; flex-basis: 100%; }
+  .sub li { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; cursor: pointer; }
+  .sub .mini { flex: 0 0 20px; height: 20px; border-radius: 6px; border: 2px solid var(--hint); opacity: .7; margin-top: 1px; }
+  .sub li.on .mini { background: var(--accent); border-color: var(--accent); opacity: 1; }
+  .sub li.on .mini::after { content: "✓"; display: block; text-align: center; color: var(--accent-text); font-size: 13px; font-weight: 700; line-height: 16px; }
+  .sub li.on span:last-child { color: var(--hint); text-decoration: line-through; }
+  .prog { color: var(--hint); font-weight: 500; font-size: 14px; margin-left: 6px; }
   .hint { color: var(--hint); font-size: 13px; text-align: center; margin: 4px 0 16px; }
   .toast { position: fixed; left: 50%; top: 14px; transform: translate(-50%, -150%); background: rgba(30,30,30,.92); color: #fff;
     padding: 9px 16px; border-radius: 999px; font-size: 14px; transition: transform .25s; z-index: 10; white-space: nowrap; }
@@ -135,6 +142,9 @@
       <label class="cap" for="text">Що зробити</label>
       <div class="field"><textarea id="text" maxlength="1000" placeholder="Наприклад: купити банани"></textarea></div>
 
+      <label class="cap" for="sublist">Пункти списку <span style="text-transform:none;font-weight:400">— кожен з нового рядка, можна пусто</span></label>
+      <div class="field"><textarea id="sublist" maxlength="3000" placeholder="Яйця&#10;Сирок&#10;Пюре" style="min-height:64px"></textarea></div>
+
       <label class="field switch" for="timed"><span>⏰ Нагадати в певний час</span><input type="checkbox" id="timed"></label>
       <div id="timebox">
       <label class="cap">Коли</label>
@@ -163,6 +173,7 @@ let items = [];
 let doneItems = [];
 let tab = localStorage.getItem('tab') || 'tasks';
 let showDone = false;
+let editingList = [];
 let editing = null; // id нагадування, яке змінюємо, або null для нового
 
 if (tg) { tg.ready(); tg.expand(); }
@@ -241,7 +252,29 @@ function taskRow(it, isDone) {
   row.innerHTML = '<button type="button" class="check"></button><button type="button" class="open"><span class="txt"></span>' + (isDone ? '' : '<span class="chev">›</span>') + '</button>';
   const txt = row.querySelector('.txt');
   txt.textContent = it.text;
+  const list = it.list || [];
+  if (list.length) txt.insertAdjacentHTML('beforeend', `<span class="prog">${list.filter((x) => x.d).length}/${list.length}</span>`);
   fromLine(txt, [it.from && '👤 від ' + it.from, isDone && '✅ ' + doneWhen(it.done)]);
+  if (list.length && !isDone) {
+    const ul = document.createElement('ul');
+    ul.className = 'sub';
+    list.forEach((x, idx) => {
+      const li = document.createElement('li');
+      li.className = x.d ? 'on' : '';
+      li.innerHTML = '<span class="mini"></span><span></span>';
+      li.lastChild.textContent = x.t;
+      li.onclick = async (e) => {
+        e.stopPropagation();
+        li.classList.toggle('on');
+        tap();
+        const last = !x.d && list.filter((y) => !y.d).length === 1;
+        try { await api('check', { id: it.id, idx }); if (last) { haptic('success'); toast('Усе зроблено 🎉'); } }
+        catch (err) { li.classList.toggle('on'); toast(err.message); }
+      };
+      ul.appendChild(li);
+    });
+    row.querySelector('.open').after(ul);
+  }
   const chk = row.querySelector('.check');
   chk.classList.toggle('done', isDone);
   chk.setAttribute('aria-label', isDone ? 'Повернути' : 'Зроблено');
@@ -300,7 +333,7 @@ function render() {
         b.innerHTML = '<span class="time"></span><span class="txt"></span><span class="chev">›</span>';
         b.querySelector('.time').textContent = hm(new Date(it.due));
         b.querySelector('.txt').textContent = it.text;
-        fromLine(b.querySelector('.txt'), [it.repeat && '🔁 ' + it.repeatLabel, it.from && '👤 від ' + it.from]);
+        fromLine(b.querySelector('.txt'), [it.repeat && '🔁 ' + it.repeatLabel, it.list && it.list.length && `☑️ ${it.list.filter((x) => x.d).length}/${it.list.length}`, it.from && '👤 від ' + it.from]);
         b.onclick = () => openEditor(it);
         box.appendChild(b);
       }
@@ -390,6 +423,8 @@ function openEditor(it) {
   const isTask = it && !it.due;
   $('sheet-title').textContent = !it ? 'Нове' : isTask ? 'Змінити завдання' : 'Змінити нагадування';
   $('text').value = it ? it.text : '';
+  $('sublist').value = it && it.list ? it.list.map((x) => x.t).join('\n') : '';
+  editingList = it && it.list ? it.list : [];
   setTimed(it ? !isTask : tab === 'rems');
   setWhen(it && it.due ? new Date(it.due) : (() => { const d = new Date(Date.now() + 3600000); d.setMinutes(0, 0, 0); return d; })());
   setRepeat(it ? it.repeat : null);
@@ -423,12 +458,14 @@ $('form').onsubmit = async (e) => {
   e.preventDefault();
   const text = $('text').value.trim();
   const timed = $('timed').checked;
+  const list = $('sublist').value.split('\n').map((t) => t.trim()).filter(Boolean)
+    .map((t) => ({ t, d: !!(editingList.find((x) => x.t === t) || {}).d }));
   const due = timed ? currentDue() : null;
   if (!text) { $('err').textContent = 'Напиши, що треба зробити.'; haptic('error'); return; }
   if (timed && (isNaN(due) || due <= Date.now())) { $('err').textContent = 'Вибери час у майбутньому.'; haptic('error'); return; }
   $('save').disabled = true;
   try {
-    await api(editing ? 'update' : 'add', { id: editing, text, due, repeat: timed ? repeat : null });
+    await api(editing ? 'update' : 'add', { id: editing, text, due, repeat: timed ? repeat : null, list });
     haptic('success');
     closeEditor();
     const moved = (tab === 'tasks') === timed;

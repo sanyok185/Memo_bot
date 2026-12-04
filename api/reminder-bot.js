@@ -69,15 +69,37 @@ const whenButtons = (id) => [
   [{ text: 'Через годину', callback_data: `snz:${id}:60` }, { text: '✏️ Свій час', callback_data: `edit:${id}` }],
   [{ text: '⬅️ Назад', callback_data: `open:${id}` }],
 ];
-const buttonsFor = (r, id = r.id) => (r.due ? itemButtons(id) : taskButtons(id));
+// Пункти списку (покупки тощо): кожен — кнопка, яка відмічає/знімає відмітку
+const checkButtons = (r, id = r.id) => (r.items || []).map((it, i) => [{ text: short(`${it.d ? '✅' : '⬜️'} ${it.t}`, 60), callback_data: `chk:${id}:${i}` }]);
+const buttonsFor = (r, id = r.id) => [...checkButtons(r, id), ...(r.due ? itemButtons(id) : taskButtons(id))];
 
 const rep = (r) => (r.repeat ? `\n🔁 ${repeatLabel(r)}` : '');
 const fromLine = (r) => (r.from ? `\n👤 від ${escapeHtml(r.from)}` : '');
 // Картка: жирний текст, нижче — коли, чи повторюється і від кого
+const progress = (r) => (r.items && r.items.length ? ` (${r.items.filter((x) => x.d).length}/${r.items.length})` : '');
+const listHint = (r) => (r.items && r.items.length ? '\n\n<i>Натискай на пункти, щоб відмітити:</i>' : '');
 const card = (r, icon = '📌') =>
   r.due
-    ? `${icon} <b>${escapeHtml(r.text)}</b>\n🕒 ${when(r.due)}${rep(r)}${fromLine(r)}`
-    : `📝 <b>${escapeHtml(r.text)}</b>${fromLine(r)}`;
+    ? `${icon} <b>${escapeHtml(r.text)}</b>${progress(r)}\n🕒 ${when(r.due)}${rep(r)}${fromLine(r)}${listHint(r)}`
+    : `📝 <b>${escapeHtml(r.text)}</b>${progress(r)}${fromLine(r)}${listHint(r)}`;
+
+// Список із ШІ ({text, items}) або з тексту з рядками → запис
+const toItems = (arr) => (arr || []).map((t) => String(t).trim()).filter(Boolean).slice(0, 25).map((t) => ({ t: capital(t).slice(0, 200), d: false }));
+async function saveTask(chatId, task, who, extra = {}) {
+  const data = { ...extra, ...(task.items && task.items.length ? { items: toItems(task.items) } : {}) };
+  const id = await addReminder(chatId, null, task.text, who, null, null, data);
+  const r = { id, text: task.text, due: null, ...data };
+  await send(chatId, card(r), buttonsFor(r));
+}
+// Без ШІ: «Купити:\n- яйця\n- сирок» → назва + пункти
+function splitList(text) {
+  const lines = text.split(/\n+/).map((l) => l.replace(/^\s*(?:[-–—•*·▪️]|\d+[.)])\s*/u, '').trim()).filter(Boolean);
+  if (lines.length < 3) return { text: capital(text), items: [] };
+  const head = lines[0].replace(/:$/, '');
+  return /:$/.test(lines[0]) || head.split(/\s+/).length <= 2
+    ? { text: capital(head), items: lines.slice(1) }
+    : { text: 'Список', items: lines };
+}
 
 // Хто переслав повідомлення (або null, якщо не переслане)
 function forwardName(msg) {
@@ -110,7 +132,7 @@ async function listView(chatId) {
     text: `${parts.join(' · ')}\nНатисни, щоб змінити, відмітити чи видалити:`,
     keyboard: [
       ...rems.map((r) => [{ text: short(`${r.repeat ? '🔁 ' : ''}${when(r.due)} · ${r.text}`, 60), callback_data: `open:${r.id}` }]),
-      ...tasks.map((r) => [{ text: short(`📝 ${r.text}`, 60), callback_data: `open:${r.id}` }]),
+      ...tasks.map((r) => [{ text: short(`📝 ${r.text}${progress(r)}`, 60), callback_data: `open:${r.id}` }]),
       ...doneBtn,
     ],
   };
@@ -215,19 +237,14 @@ async function handleMessage(msg) {
         const id = await addReminder(chatId, it.due, it.text, who, it.repeat, it.rd, extra);
         await send(chatId, card({ ...it, ...extra }, '✅'), itemButtons(id)); created++;
       }
-      for (const t of ai.tasks) {
-        const id = await addReminder(chatId, null, t, who, null, null, extra);
-        await send(chatId, card({ text: t, due: null, ...extra }), taskButtons(id)); created++;
-      }
+      for (const t of ai.tasks) { await saveTask(chatId, t, who, extra); created++; }
     }
     if (created) return;
     if (result && !result.error && result.text && result.due > now) {
       const id = await addReminder(chatId, result.due, result.text, who, result.repeat, result.rd, extra);
       return send(chatId, card({ ...result, ...extra }, '✅'), itemButtons(id));
     }
-    const t = capital(text);
-    const id = await addReminder(chatId, null, t, who, null, null, extra);
-    return send(chatId, card({ text: t, due: null, ...extra }), taskButtons(id));
+    return saveTask(chatId, splitList(text), who, extra);
   }
 
   // Чекаємо на зміну після кнопки «Змінити»
@@ -260,10 +277,7 @@ async function handleMessage(msg) {
       }
     }
     if (ai.tasks.length && !items.length && !ai.reminders.length) {
-      for (const t of ai.tasks) {
-        const id = await addReminder(chatId, null, t, who);
-        await send(chatId, card({ text: t, due: null }), taskButtons(id));
-      }
+      for (const t of ai.tasks) await saveTask(chatId, t, who);
       return;
     }
     if (items.length) return;
@@ -346,6 +360,24 @@ async function handleCallback(q) {
     return answer('Готово 👍');
   }
 
+  if (action === 'chk') {
+    const i = Number(String(q.data).split(':')[2]);
+    if (!r.items || !r.items[i]) return answer();
+    r.items[i].d = !r.items[i].d;
+    if (r.items.every((x) => x.d) && !r.due) {
+      // усе відмічено — завдання виконане
+      await completeReminder(r);
+      await edit(chatId, messageId, `✅ <s>${escapeHtml(r.text)}</s>${progress(r)}${fromLine(r)}\nУсе зроблено 👍`, [[
+        { text: '↩️ Повернути', callback_data: `undo:${r.id}` },
+        { text: '📋 Мій список', callback_data: 'list' },
+      ]]);
+      return answer('Усе зроблено 🎉');
+    }
+    await updateReminder(r);
+    await edit(chatId, messageId, card(r, '⏰'), buttonsFor(r));
+    return answer(r.items[i].d ? `✅ ${short(r.items[i].t, 40)}` : 'Знято відмітку');
+  }
+
   if (action === 'when') {
     await edit(chatId, messageId, `${card(r)}\n\nКоли нагадати?`, whenButtons(r.id));
     return answer();
@@ -358,7 +390,7 @@ async function handleCallback(q) {
       // завдання без часу отримує час і стає нагадуванням
       const upd = { ...r, due };
       await updateReminder(upd);
-      await edit(chatId, messageId, card(upd, '⏰'), itemButtons(r.id));
+      await edit(chatId, messageId, card(upd, '⏰'), buttonsFor(upd));
       return answer(`Нагадаю ${when(due)}`);
     }
     if (!due || due <= Date.now()) return answer();
