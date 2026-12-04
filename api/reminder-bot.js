@@ -136,6 +136,9 @@ function forwardName(msg) {
   return null;
 }
 
+// Слова, що задають конкретний день чи повтор (тоді переслане може бути нагадуванням)
+const VAGUE_EXCEPT = /(?<![\p{L}])(?:сьогодні|завтра|післязавтра|понеділ|вівтор|серед[уиа]|четвер|п['’ʼ]?ятниц|субот|неділ|через|щодня|щоранку|щовечора|щотижня|щомісяця|щороку|кожн|числа|січ|лют|берез|квіт|трав|черв|лип|серп|верес|жовт|листоп|груд)/iu;
+
 const capital = (t) => t.trim().replace(/^\p{Ll}/u, (c) => c.toUpperCase()).slice(0, 1000);
 
 async function listView(chatId) {
@@ -252,6 +255,12 @@ async function handleMessage(msg) {
     // Поки підпису немає — пропонуємо його задати
     const aliasBtn = (id) => (alias ? [] : [[{ text: `🏷 Підписувати «${short(fwd, 30)}» інакше`, callback_data: `alias:${id}` }]]);
     const ai = await aiParse(text, wall(now), extra.from);
+    // Без точного часу чи дати («ввечері», «зранку») переслане — це завдання, а не нагадування
+    const vague = !/\d/.test(text) && !VAGUE_EXCEPT.test(text);
+    if (ai && vague) {
+      ai.tasks.push(...ai.reminders.map((x) => ({ text: x.text, items: [] })));
+      ai.reminders = [];
+    }
     let created = 0;
     if (ai) {
       for (const it of ai.reminders.map((x) => fromAi(x, now)).filter(Boolean)) {
@@ -261,6 +270,7 @@ async function handleMessage(msg) {
       for (const t of ai.tasks) { await saveTask(chatId, t, who, extra, aliasBtn); created++; }
     }
     if (created) return;
+    if (result && !result.error && result.text && vague) return saveTask(chatId, { text: result.text }, who, extra, aliasBtn);
     if (result && !result.error && result.text && result.due > now) {
       const id = await addReminder(chatId, result.due, result.text, who, result.repeat, result.rd, extra);
       return send(chatId, card({ ...result, ...extra }, '✅'), [...itemButtons(id), ...aliasBtn(id)]);
