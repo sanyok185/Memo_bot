@@ -327,6 +327,21 @@ function parseFull(input, nowMs) {
   return { due, text: result.text, repeat, rd };
 }
 
+// Перетворює відповідь ШІ на нагадування з перевірками. Повертає { due, text, repeat, rd } або null
+function fromAi(item, nowMs) {
+  const { y, mo, d, h, mi } = item.local;
+  if (!validDate(y, mo, d, h, mi)) return null;
+  let due = fromWall(y, mo, d, h, mi);
+  const repeat = item.repeat || null;
+  let rd = null;
+  if (repeat === 'monthly') rd = Math.min(31, Math.max(1, item.day_of_month || d));
+  if (repeat === 'yearly') rd = d;
+  if (repeat === 'weekdays') while ([0, 6].includes(weekdayOf(due))) due = addDays(due, 1);
+  if (repeat && due <= nowMs) due = nextDue({ due, repeat, rd }, nowMs);
+  if (due <= nowMs) return null;
+  return { due, text: item.text, repeat, rd };
+}
+
 // ---------- Збереження ----------
 // rem:due  — відсортований набір: id → час спрацювання
 // rem:<id> — JSON нагадування
@@ -458,4 +473,4 @@ function verifyInitData(initData, maxAgeSec = 7 * 86400) {
 const isAdmin = (chatId) => String(chatId) === String(process.env.ADMIN_CHAT_ID || '').trim();
 const isAllowed = (chatId) => !ALLOWED.length || ALLOWED.includes(String(chatId));
 
-module.exports = { redis, tomorrowAt, parse, parseFull, repeatLabel, REPEATS, wall, fmt, send, edit, tg, getReminder, updateReminder, setPendingEdit, getPendingEdit, clearPendingEdit, escapeHtml, addReminder, listReminders, listAll, removeReminder, fireDue, isAllowed, isAdmin, verifyInitData };
+module.exports = { redis, tomorrowAt, parse, parseFull, fromAi, repeatLabel, REPEATS, wall, fmt, send, edit, tg, getReminder, updateReminder, setPendingEdit, getPendingEdit, clearPendingEdit, escapeHtml, addReminder, listReminders, listAll, removeReminder, fireDue, isAllowed, isAdmin, verifyInitData };

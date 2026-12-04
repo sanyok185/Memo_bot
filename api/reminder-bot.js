@@ -2,8 +2,9 @@
 const {
   parseFull: parse, repeatLabel, fmt, send, edit, tg, escapeHtml,
   addReminder, getReminder, updateReminder, listReminders, listAll, removeReminder,
-  setPendingEdit, getPendingEdit, clearPendingEdit, isAllowed, isAdmin, redis, tomorrowAt,
+  setPendingEdit, getPendingEdit, clearPendingEdit, isAllowed, isAdmin, redis, tomorrowAt, fromAi, wall,
 } = require('./_reminders');
+const { aiParse } = require('./_ai');
 
 const HELP = [
   'Пиши як зазвичай, я сам знайду час:',
@@ -132,13 +133,30 @@ async function handleMessage(msg) {
     return send(chatId, `✅ Змінив. Нагадаю ${fmt(r.due)}:\n${escapeHtml(r.text)}${rep(r)}`, itemButtons(r.id));
   }
 
+  const from = msg.from || {};
+  const who = [from.first_name, from.last_name].filter(Boolean).join(' ') || (from.username ? '@' + from.username : String(chatId));
+
+  // Спершу пробуємо ШІ (якщо підключено), він краще розуміє вільний текст
+  const ai = await aiParse(text, wall(now));
+  if (ai) {
+    const items = ai.reminders.map((x) => fromAi(x, now)).filter(Boolean);
+    if (items.length) {
+      for (const it of items) {
+        const id = await addReminder(chatId, it.due, it.text, who, it.repeat, it.rd);
+        const first = it.repeat ? `✅ Перший раз ${fmt(it.due)}` : `✅ Нагадаю ${fmt(it.due)}`;
+        await send(chatId, `${first}:\n${escapeHtml(it.text)}${rep(it)}`, itemButtons(id));
+      }
+      return;
+    }
+    if (ai.reminders.length) return send(chatId, 'Цей час уже минув. Напиши, коли нагадати, наприклад: <i>завтра о 10 …</i>');
+    if (ai.clarify && !result) return send(chatId, `🤔 ${escapeHtml(ai.clarify)}\n\nНапиши ще раз разом із часом, наприклад: <i>завтра о 10 …</i>`);
+  }
+
   if (!result) return send(chatId, `Не зрозумів, коли нагадати 🤔\n\n${HELP}`);
   if (result.error) return send(chatId, 'Такої дати чи часу не існує. Перевір, будь ласка.');
   if (!result.text) return send(chatId, 'А про що нагадати? Допиши текст після часу.');
   if (result.due <= now) return send(chatId, 'Цей час уже минув.');
 
-  const from = msg.from || {};
-  const who = [from.first_name, from.last_name].filter(Boolean).join(' ') || (from.username ? '@' + from.username : String(chatId));
   const id = await addReminder(chatId, result.due, result.text.slice(0, 1000), who, result.repeat, result.rd);
   const first = result.repeat ? `✅ Перший раз ${fmt(result.due)}` : `✅ Нагадаю ${fmt(result.due)}`;
   return send(chatId, `${first}:\n${escapeHtml(result.text)}${rep(result)}`, itemButtons(id));

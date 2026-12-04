@@ -1,0 +1,103 @@
+// ШІ-помічник (Google Gemini): розбирає вільний текст на нагадування.
+// Змінні середовища у Vercel:
+//   GEMINI_API_KEY — ключ з aistudio.google.com (безкоштовний)
+//   GEMINI_MODEL   — необов'язково, за замовчуванням gemini-flash-lite-latest
+// Якщо ключа немає або Gemini не відповів — повертає null, і бот розбирає текст сам.
+
+const TIMEOUT_MS = 7000;
+const WEEKDAYS = ['неділя', 'понеділок', 'вівторок', 'середа', 'четвер', 'пʼятниця', 'субота'];
+
+const SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    reminders: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          text: { type: 'STRING', description: 'Що нагадати: коротко, без слів про час і без «нагадай мені».' },
+          datetime: { type: 'STRING', description: 'Місцевий час першого спрацювання у форматі YYYY-MM-DDTHH:MM.' },
+          repeat: { type: 'STRING', enum: ['none', 'daily', 'weekdays', 'weekly', 'monthly', 'yearly'] },
+          day_of_month: { type: 'INTEGER', nullable: true, description: 'Лише для monthly: число місяця.' },
+        },
+        required: ['text', 'datetime', 'repeat'],
+      },
+    },
+    clarify: {
+      type: 'STRING',
+      nullable: true,
+      description: 'Коротке уточнювальне питання українською, якщо це схоже на нагадування, але незрозуміло що або коли.',
+    },
+  },
+  required: ['reminders'],
+};
+
+function instructions(nowWall) {
+  const z = (n) => String(n).padStart(2, '0');
+  const weekday = WEEKDAYS[new Date(Date.UTC(nowWall.y, nowWall.mo - 1, nowWall.d)).getUTCDay()];
+  return `Ти розбираєш повідомлення для бота-нагадувача. Користувач пише українською (іноді з помилками, суржиком чи без розділових знаків).
+Зараз: ${nowWall.y}-${z(nowWall.mo)}-${z(nowWall.d)} ${z(nowWall.h)}:${z(nowWall.mi)}, ${weekday}. Усі часи — місцеві.
+
+Поверни всі нагадування з повідомлення (їх може бути кілька).
+Правила часу:
+- вказано лише день без часу → 09:00; «зранку/вранці» → 09:00, «в обід/по обіді» → 13:00, «ввечері» → 19:00, «вночі» → 23:00;
+- вказано лише час, і він сьогодні вже минув → завтра;
+- «о 7 вечора» → 19:00; «через 2 години» → рахуй від поточного часу;
+- день тижня без «наступного» → найближчий такий день у майбутньому.
+Повтори: «щодня/щоранку/щовечора» → daily, «по буднях» → weekdays, «щопонеділка/кожної пʼятниці/щотижня» → weekly, «кожного 5 числа/щомісяця» → monthly (+ day_of_month), «щороку» → yearly, інакше none.
+Текст: коротко й зрозуміло, з великої літери, мовою користувача, без слів про дату/час і без «нагадай мені». Не вигадуй того, чого немає.
+Якщо це не нагадування (привітання, питання до бота тощо) — reminders = [] і clarify = null.
+Якщо схоже на нагадування, але неясно коли чи що — reminders = [] і clarify = коротке питання.`;
+}
+
+// Повертає { reminders: [{ text, local: {y,mo,d,h,mi}, repeat, day_of_month }], clarify } або null
+async function aiParse(message, nowWall) {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) return null;
+  const model = process.env.GEMINI_MODEL || 'gemini-flash-lite-latest';
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+  try {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST',
+      signal: ctrl.signal,
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: instructions(nowWall) }] },
+        contents: [{ role: 'user', parts: [{ text: String(message).slice(0, 2000) }] }],
+        generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: SCHEMA },
+      }),
+    });
+    const data = await r.json().catch(() => null);
+    if (!r.ok || !data) {
+      console.error('Gemini error', r.status, data && data.error && data.error.message);
+      return null;
+    }
+    const text = data.candidates && data.candidates[0] && data.candidates[0].content
+      && (data.candidates[0].content.parts || []).map((p) => p.text || '').join('');
+    if (!text) return null;
+    const out = JSON.parse(text);
+    const reminders = (Array.isArray(out.reminders) ? out.reminders : [])
+      .map((x) => {
+        const m = String(x.datetime || '').match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+        if (!m || !String(x.text || '').trim()) return null;
+        return {
+          text: String(x.text).trim().slice(0, 1000),
+          local: { y: +m[1], mo: +m[2], d: +m[3], h: +m[4], mi: +m[5] },
+          repeat: ['daily', 'weekdays', 'weekly', 'monthly', 'yearly'].includes(x.repeat) ? x.repeat : null,
+          day_of_month: Number.isInteger(x.day_of_month) ? x.day_of_month : null,
+        };
+      })
+      .filter(Boolean)
+      .slice(0, 10);
+    return { reminders, clarify: out.clarify ? String(out.clarify).slice(0, 300) : null };
+  } catch (e) {
+    console.error('Gemini failed', e.name === 'AbortError' ? 'timeout' : e.message);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+module.exports = { aiParse };

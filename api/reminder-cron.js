@@ -1,6 +1,7 @@
 // Цю адресу щохвилини відкриває cron-job.org: функція надсилає нагадування, час яких настав.
 // Ця ж адреса з ?setup=1 один раз підключає бота до Telegram (вебхук).
-const { fireDue, tg } = require('./_reminders');
+const { fireDue, tg, wall } = require('./_reminders');
+const { aiParse } = require('./_ai');
 
 module.exports = async (req, res) => {
   const secret = process.env.REMINDER_SECRET;
@@ -21,7 +22,12 @@ module.exports = async (req, res) => {
     const menu = await tg('setChatMenuButton', {
       menu_button: { type: 'web_app', text: 'Нагадування', web_app: { url: `https://${req.headers.host}/app/` } },
     });
-    return res.status(200).json({ webhook: url, telegram: r, menuButton: menu.ok });
+    let ai = 'не підключено (немає GEMINI_API_KEY)';
+    if (process.env.GEMINI_API_KEY) {
+      const test = await aiParse('завтра о 9 подзвонити мамі', wall(Date.now()));
+      ai = test && test.reminders.length ? `працює: «${test.reminders[0].text}»` : 'ключ є, але Gemini не відповів (дивись Logs у Vercel)';
+    }
+    return res.status(200).json({ webhook: url, telegram: r, menuButton: menu.ok, ai });
   }
 
   try {
