@@ -1,6 +1,6 @@
 // Сюди Telegram надсилає повідомлення й натискання кнопок бота-нагадувача (вебхук).
 const {
-  parseFull: parse, repeatLabel, fmt, when, send, edit, tg, escapeHtml,
+  bump, parseFull: parse, repeatLabel, fmt, when, send, edit, tg, escapeHtml,
   addReminder, getReminder, updateReminder, listReminders, listAll, removeReminder, completeReminder, listDone, reopenReminder,
   setPendingEdit, getPendingEdit, clearPendingEdit, isAllowed, isAdmin, redis, tomorrowAt, todayAt, fromAi, wall,
 } = require('./_reminders');
@@ -106,6 +106,7 @@ async function setAlias(chatId, realName, alias) {
     await redis('SET', `rem:${id}`, JSON.stringify({ ...data, from: alias }), ...(data.done ? ['KEEPTTL'] : []));
     n++;
   }
+  if (n) await bump(chatId);
   return n;
 }
 // Без ШІ: «Купити:\n- яйця\n- сирок» → назва + пункти

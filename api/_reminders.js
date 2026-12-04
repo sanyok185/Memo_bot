@@ -373,12 +373,17 @@ function fromAi(item, nowMs) {
 // rem:<id> — JSON нагадування
 // rem:chat:<chatId> — набір id нагадувань цього чату
 // due = null — завдання без часу (у списку, але не надсилається)
+// Лічильник змін: застосунок дешево перевіряє його й оновлюється, щойно щось змінилось
+const bump = (chatId) => redis('INCR', `rem:ver:${chatId}`);
+const getVer = async (chatId) => Number(await redis('GET', `rem:ver:${chatId}`)) || 0;
+
 async function addReminder(chatId, due, text, who, repeat = null, rd = null, extra = {}) {
   const id = await redis('INCR', 'rem:seq');
   const data = { chatId, due: due || null, text, who, ...(due && repeat ? { repeat, rd } : {}), ...extra };
   await redis('SET', `rem:${id}`, JSON.stringify(data));
   await redis('SADD', `rem:chat:${chatId}`, id);
   if (due) await redis('ZADD', 'rem:due', due, id);
+  await bump(chatId);
   return id;
 }
 
@@ -403,6 +408,7 @@ async function updateReminder(r) {
   await redis('SADD', `rem:chat:${data.chatId}`, id);
   if (data.due) await redis('ZADD', 'rem:due', data.due, id);
   else await redis('ZREM', 'rem:due', id);
+  await bump(data.chatId);
 }
 
 // Час «завтра о h:00» у часовому поясі бота
@@ -452,6 +458,7 @@ async function removeReminder(id, chatId) {
   await redis('SREM', `rem:chat:${owner}`, id);
   await redis('ZREM', `rem:done:${owner}`, id);
   await redis('DEL', `rem:${id}`);
+  await bump(owner);
   return true;
 }
 
@@ -465,6 +472,7 @@ async function completeReminder(r, nowMs = Date.now()) {
   await redis('SET', `rem:${id}`, JSON.stringify({ ...data, done: nowMs }), 'EX', DONE_KEEP);
   await redis('ZADD', `rem:done:${data.chatId}`, nowMs, id);
   await redis('ZREMRANGEBYSCORE', `rem:done:${data.chatId}`, 0, nowMs - DONE_KEEP * 1000);
+  await bump(data.chatId);
 }
 
 async function listDone(chatId, limit = 50) {
@@ -507,7 +515,7 @@ async function fireDue(nowMs) {
     }
     const left = (rem.items || []).filter((x) => !x.d).map((x) => `⬜️ ${escapeHtml(x.t)}`).join('\n');
     const r = await send(chatId, `⏰ <b>${escapeHtml(text)}</b>${left ? '\n' + left : ''}${note}`, firedButtons(id));
-    if (rem.repeat) { sent++; continue; }
+    if (rem.repeat) { await bump(chatId); sent++; continue; }
     if (!r.ok && r.error_code !== 403 && r.error_code !== 400) {
       // Тимчасова помилка Telegram: спробуємо наступної хвилини
       await redis('ZADD', 'rem:due', nowMs + 60e3, id);
@@ -520,6 +528,7 @@ async function fireDue(nowMs) {
     } else {
       await redis('DEL', `rem:${id}`);
     }
+    await bump(chatId);
     sent++;
   }
   return sent;
@@ -543,4 +552,4 @@ function verifyInitData(initData, maxAgeSec = 7 * 86400) {
 const isAdmin = (chatId) => String(chatId) === String(process.env.ADMIN_CHAT_ID || '').trim();
 const isAllowed = (chatId) => !ALLOWED.length || ALLOWED.includes(String(chatId));
 
-module.exports = { when, redis, tomorrowAt, todayAt, parse, parseFull, fromAi, repeatLabel, REPEATS, wall, fmt, send, edit, tg, getReminder, updateReminder, setPendingEdit, getPendingEdit, clearPendingEdit, escapeHtml, addReminder, listReminders, listAll, removeReminder, completeReminder, listDone, reopenReminder, fireDue, isAllowed, isAdmin, verifyInitData };
+module.exports = { bump, getVer, when, redis, tomorrowAt, todayAt, parse, parseFull, fromAi, repeatLabel, REPEATS, wall, fmt, send, edit, tg, getReminder, updateReminder, setPendingEdit, getPendingEdit, clearPendingEdit, escapeHtml, addReminder, listReminders, listAll, removeReminder, completeReminder, listDone, reopenReminder, fireDue, isAllowed, isAdmin, verifyInitData };

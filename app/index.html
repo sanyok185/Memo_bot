@@ -174,6 +174,7 @@ let doneItems = [];
 let tab = localStorage.getItem('tab') || 'tasks';
 let showDone = false;
 let editingList = [];
+let ver = null;
 let editing = null; // id нагадування, яке змінюємо, або null для нового
 
 if (tg) { tg.ready(); tg.expand(); }
@@ -191,6 +192,7 @@ async function api(action, data = {}) {
   if (!json.ok) throw new Error(json.error || 'Немає звʼязку. Спробуй ще раз.');
   items = json.items;
   doneItems = json.done || [];
+  if (json.ver !== undefined) ver = json.ver;
   render();
 }
 
@@ -502,20 +504,31 @@ api('list').catch((err) => {
   $('add').hidden = true;
 });
 
-// Тихо оновлює список (наприклад, після нагадування, доданого в чаті)
-let refreshing = false;
-async function refresh() {
-  if (failed || refreshing || document.hidden) return;
-  refreshing = true;
-  try { await api('list'); } catch (e) { /* без звʼязку — спробуємо пізніше */ }
-  refreshing = false;
+// Тихо оновлює список, щойно в чаті щось додали чи змінили.
+// Кожні 3 с питаємо лише «номер версії» (дуже дешево); весь список тягнемо, тільки коли він змінився.
+let checking = false;
+async function check(force) {
+  if (failed || checking || document.hidden || (tg && tg.isActive === false)) return;
+  checking = true;
+  try {
+    const r = await fetch('/api/app', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initData: tg ? tg.initData : '', action: 'ver' }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (force || (j.ok && j.ver !== ver)) await api('list');
+  } catch (e) { /* без звʼязку — спробуємо пізніше */ }
+  checking = false;
 }
-// Застосунок розгорнули знову або повернулись у вкладку
-if (tg && tg.onEvent) tg.onEvent('activated', refresh);
+const refresh = () => check(true);
+// Застосунок розгорнули знову, повернулись у вкладку або торкнулись екрана
+if (tg && tg.onEvent) { tg.onEvent('activated', refresh); tg.onEvent('viewportChanged', () => check()); }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 window.addEventListener('focus', refresh);
-// Поки застосунок відкритий — раз на 15 секунд
-setInterval(refresh, 15000);
+window.addEventListener('pageshow', refresh);
+document.addEventListener('pointerdown', () => check(), { passive: true });
+setInterval(() => check(), 3000);
 </script>
 </body>
 </html>
