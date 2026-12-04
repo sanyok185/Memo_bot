@@ -1,5 +1,5 @@
 // Сюди Telegram надсилає повідомлення, які ти пишеш боту-нагадувачу (вебхук).
-const { parse, fmt, send, escapeHtml, addReminder, listReminders, removeReminder, isAllowed } = require('./_reminders');
+const { parse, fmt, send, escapeHtml, addReminder, listReminders, listAll, removeReminder, isAllowed, isAdmin } = require('./_reminders');
 
 const HELP = [
   'Пиши як зазвичай, я сам знайду час:',
@@ -39,6 +39,22 @@ async function handle(msg) {
     return send(chatId, items.map((r) => `№${r.id} · ${fmt(r.due)} — ${escapeHtml(r.text)}`).join('\n'));
   }
 
+  if (command === '/all') {
+    if (!isAdmin(chatId)) return send(chatId, 'Ця команда лише для власника бота.');
+    const items = await listAll();
+    if (!items.length) return send(chatId, 'Нагадувань немає ні в кого.');
+    const lines = items.map(
+      (r) => `№${r.id} · ${fmt(r.due)} · <b>${escapeHtml(r.who || r.chatId)}</b> — ${escapeHtml(r.text)}`
+    );
+    // Telegram приймає до 4096 символів в одному повідомленні
+    let chunk = `Усі нагадування (${items.length}):`;
+    for (const line of lines) {
+      if (chunk.length + line.length > 3900) { await send(chatId, chunk); chunk = ''; }
+      chunk += (chunk ? '\n' : '') + line;
+    }
+    return send(chatId, chunk);
+  }
+
   if (command === '/del') {
     const id = Number((arg || '').replace('№', ''));
     if (!id) return send(chatId, 'Напиши номер: /del 3 (номери є в /list)');
@@ -55,7 +71,9 @@ async function handle(msg) {
   if (!result.text) return send(chatId, 'А про що нагадати? Допиши текст після часу.');
   if (result.due <= now) return send(chatId, 'Цей час уже минув.');
 
-  await addReminder(chatId, result.due, result.text.slice(0, 1000));
+  const from = msg.from || {};
+  const who = [from.first_name, from.last_name].filter(Boolean).join(' ') || (from.username ? '@' + from.username : String(chatId));
+  await addReminder(chatId, result.due, result.text.slice(0, 1000), who);
   return send(chatId, `✅ Нагадаю ${fmt(result.due)}:\n${escapeHtml(result.text)}`);
 }
 

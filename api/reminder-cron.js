@@ -14,6 +14,7 @@ module.exports = async (req, res) => {
         { command: 'list', description: 'Усі нагадування' },
         { command: 'del', description: 'Видалити: /del 3' },
         { command: 'help', description: 'Як писати нагадування' },
+        { command: 'all', description: 'Нагадування всіх (для власника)' },
       ],
     });
     return res.status(200).json({ webhook: url, telegram: r });

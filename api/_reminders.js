@@ -224,9 +224,9 @@ function parse(input, nowMs) {
 // rem:due  — відсортований набір: id → час спрацювання
 // rem:<id> — JSON нагадування
 // rem:chat:<chatId> — набір id нагадувань цього чату
-async function addReminder(chatId, due, text) {
+async function addReminder(chatId, due, text, who) {
   const id = await redis('INCR', 'rem:seq');
-  await redis('SET', `rem:${id}`, JSON.stringify({ chatId, due, text }));
+  await redis('SET', `rem:${id}`, JSON.stringify({ chatId, due, text, who }));
   await redis('SADD', `rem:chat:${chatId}`, id);
   await redis('ZADD', 'rem:due', due, id);
   return id;
@@ -240,6 +240,14 @@ async function listReminders(chatId) {
     .map((id, i) => values[i] && { id: Number(id), ...JSON.parse(values[i]) })
     .filter(Boolean)
     .sort((a, b) => a.due - b.due);
+}
+
+// Усі нагадування всіх користувачів, від найближчого
+async function listAll() {
+  const ids = (await redis('ZRANGE', 'rem:due', 0, -1)) || [];
+  if (!ids.length) return [];
+  const values = await redis('MGET', ...ids.map((id) => `rem:${id}`));
+  return ids.map((id, i) => values[i] && { id: Number(id), ...JSON.parse(values[i]) }).filter(Boolean);
 }
 
 async function removeReminder(id, chatId) {
@@ -275,6 +283,7 @@ async function fireDue(nowMs) {
   return sent;
 }
 
+const isAdmin = (chatId) => String(chatId) === String(process.env.ADMIN_CHAT_ID || '').trim();
 const isAllowed = (chatId) => !ALLOWED.length || ALLOWED.includes(String(chatId));
 
-module.exports = { parse, fmt, send, tg, escapeHtml, addReminder, listReminders, removeReminder, fireDue, isAllowed };
+module.exports = { parse, fmt, send, tg, escapeHtml, addReminder, listReminders, listAll, removeReminder, fireDue, isAllowed, isAdmin };

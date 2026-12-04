@@ -16,7 +16,8 @@
 | `REMINDER_BOT_TOKEN` | токен від @BotFather |
 | `REMINDER_SECRET` | довгий пароль лише з латинських літер і цифр |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | додаються самі, коли підключаєш Upstash у Vercel → Storage |
-| `ALLOWED_CHAT_IDS` | твій chat id, щоб ботом не користувався ніхто інший |
+| `ADMIN_CHAT_ID` | твій chat id: тобі доступна команда `/all` (нагадування всіх користувачів) |
+| `ALLOWED_CHAT_IDS` | необов'язково: chat id через кому, кому дозволено користуватися ботом (порожньо — всім) |
 | `BOT_TZ` | необов'язково, за замовчуванням `Europe/Kyiv` |
 
 Підключити бота до Telegram (один раз): `https://АДРЕСА/api/reminder-cron?key=REMINDER_SECRET&setup=1`
