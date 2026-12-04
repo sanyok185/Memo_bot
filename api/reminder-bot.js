@@ -85,11 +85,28 @@ const card = (r, icon = '📌') =>
 
 // Список із ШІ ({text, items}) або з тексту з рядками → запис
 const toItems = (arr) => (arr || []).map((t) => String(t).trim()).filter(Boolean).slice(0, 25).map((t) => ({ t: capital(t).slice(0, 200), d: false }));
-async function saveTask(chatId, task, who, extra = {}) {
+async function saveTask(chatId, task, who, extra = {}, moreButtons = () => []) {
   const data = { ...extra, ...(task.items && task.items.length ? { items: toItems(task.items) } : {}) };
   const id = await addReminder(chatId, null, task.text, who, null, null, data);
   const r = { id, text: task.text, due: null, ...data };
-  await send(chatId, card(r), buttonsFor(r));
+  await send(chatId, card(r), [...buttonsFor(r), ...moreButtons(id)]);
+}
+
+// ---------- Підписи для тих, хто пересилає («Dana …» → «Кохана 💎») ----------
+const aliasKey = (chatId) => `rem:alias:${chatId}`;
+const getAlias = (chatId, name) => redis('HGET', aliasKey(chatId), name);
+async function setAlias(chatId, realName, alias) {
+  await redis('HSET', aliasKey(chatId), realName, alias);
+  // оновлюємо вже збережені записи
+  const [items, done] = await Promise.all([listReminders(chatId), listDone(chatId)]);
+  let n = 0;
+  for (const r of [...items, ...done]) {
+    if (r.from !== realName) continue;
+    const { id, ...data } = r;
+    await redis('SET', `rem:${id}`, JSON.stringify({ ...data, from: alias }), ...(data.done ? ['KEEPTTL'] : []));
+    n++;
+  }
+  return n;
 }
 // Без ШІ: «Купити:\n- яйця\n- сирок» → назва + пункти
 function splitList(text) {
@@ -180,7 +197,7 @@ async function handleMessage(msg) {
 
   const [cmd, arg] = text.split(/\s+/);
   const command = !fwd && !isVoice && cmd.startsWith('/') ? cmd.split('@')[0].toLowerCase() : null;
-  if (command) await clearPendingEdit(chatId);
+  if (command) { await clearPendingEdit(chatId); await redis('DEL', `rem:aliasfor:${chatId}`); }
 
   if (command === '/start' || command === '/help') {
     return send(chatId, `${HELP}\n\nЗручно змінювати й видаляти — в застосунку (кнопка нижче або «Нагадування» біля поля вводу).\n\nТвій chat id: <code>${chatId}</code>`, appButton());
@@ -229,22 +246,34 @@ async function handleMessage(msg) {
   // Переслане повідомлення (наприклад, від дружини) → завдання або нагадування «від неї»
   if (fwd) {
     await clearPendingEdit(chatId);
-    const extra = { from: fwd };
-    const ai = await aiParse(text, wall(now), fwd);
+    const alias = await getAlias(chatId, fwd);
+    const extra = { from: alias || fwd };
+    // Поки підпису немає — пропонуємо його задати
+    const aliasBtn = (id) => (alias ? [] : [[{ text: `🏷 Підписувати «${short(fwd, 30)}» інакше`, callback_data: `alias:${id}` }]]);
+    const ai = await aiParse(text, wall(now), extra.from);
     let created = 0;
     if (ai) {
       for (const it of ai.reminders.map((x) => fromAi(x, now)).filter(Boolean)) {
         const id = await addReminder(chatId, it.due, it.text, who, it.repeat, it.rd, extra);
-        await send(chatId, card({ ...it, ...extra }, '✅'), itemButtons(id)); created++;
+        await send(chatId, card({ ...it, ...extra }, '✅'), [...itemButtons(id), ...aliasBtn(id)]); created++;
       }
-      for (const t of ai.tasks) { await saveTask(chatId, t, who, extra); created++; }
+      for (const t of ai.tasks) { await saveTask(chatId, t, who, extra, aliasBtn); created++; }
     }
     if (created) return;
     if (result && !result.error && result.text && result.due > now) {
       const id = await addReminder(chatId, result.due, result.text, who, result.repeat, result.rd, extra);
-      return send(chatId, card({ ...result, ...extra }, '✅'), itemButtons(id));
+      return send(chatId, card({ ...result, ...extra }, '✅'), [...itemButtons(id), ...aliasBtn(id)]);
     }
-    return saveTask(chatId, splitList(text), who, extra);
+    return saveTask(chatId, splitList(text), who, extra, aliasBtn);
+  }
+
+  // Чекаємо на підпис після кнопки «Підписувати інакше»
+  const aliasFor = await redis('GET', `rem:aliasfor:${chatId}`);
+  if (aliasFor) {
+    await redis('DEL', `rem:aliasfor:${chatId}`);
+    const alias = text.trim().slice(0, 40);
+    const n = await setAlias(chatId, aliasFor, alias);
+    return send(chatId, `🏷 Готово! Тепер «${escapeHtml(aliasFor)}» — це <b>${escapeHtml(alias)}</b>.${n ? `\nОновив уже збережені: ${n}.` : ''}`);
   }
 
   // Чекаємо на зміну після кнопки «Змінити»
@@ -360,6 +389,14 @@ async function handleCallback(q) {
     return answer('Готово 👍');
   }
 
+  if (action === 'alias') {
+    if (!r.from) return answer();
+    await clearPendingEdit(chatId);
+    await redis('SET', `rem:aliasfor:${chatId}`, r.from, 'EX', 900);
+    await answer();
+    return send(chatId, `Як підписувати «${escapeHtml(r.from)}»? Напиши, наприклад: <i>Кохана 💎</i>\n\n/cancel — скасувати`);
+  }
+
   if (action === 'chk') {
     const i = Number(String(q.data).split(':')[2]);
     if (!r.items || !r.items[i]) return answer();
@@ -417,6 +454,7 @@ async function handleCallback(q) {
   }
 
   if (action === 'edit') {
+    await redis('DEL', `rem:aliasfor:${chatId}`);
     await setPendingEdit(chatId, r.id);
     await answer();
     return send(
