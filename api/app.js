@@ -1,6 +1,6 @@
 // API для міні-застосунку в Telegram: список, додавання, зміна й видалення нагадувань.
 const {
-  verifyInitData, isAllowed, addReminder, getReminder, updateReminder, listReminders, removeReminder,
+  verifyInitData, isAllowed, REPEATS, repeatLabel, wall, addReminder, getReminder, updateReminder, listReminders, removeReminder,
 } = require('./_reminders');
 
 const cleanText = (t) => String(t || '').trim().slice(0, 1000);
@@ -21,6 +21,8 @@ module.exports = async (req, res) => {
   const fail = (error, code = 400) => res.status(code).json({ ok: false, error });
   const due = Number(body.due);
   const text = cleanText(body.text);
+  const repeat = REPEATS.includes(body.repeat) ? body.repeat : null;
+  const rd = repeat === 'monthly' || repeat === 'yearly' ? wall(due).d : null;
 
   try {
     switch (body.action) {
@@ -30,7 +32,7 @@ module.exports = async (req, res) => {
         if (!text) return fail('Напиши, про що нагадати.');
         if (!due || due <= Date.now()) return fail('Вибери час у майбутньому.');
         const who = [user.first_name, user.last_name].filter(Boolean).join(' ') || (user.username ? '@' + user.username : String(chatId));
-        await addReminder(chatId, due, text, who);
+        await addReminder(chatId, due, text, who, repeat, rd);
         break;
       }
       case 'update': {
@@ -38,7 +40,8 @@ module.exports = async (req, res) => {
         if (!r || r.chatId !== chatId) return fail('Цього нагадування вже немає.', 404);
         if (!text) return fail('Напиши, про що нагадати.');
         if (!due || due <= Date.now()) return fail('Вибери час у майбутньому.');
-        await updateReminder({ ...r, text, due });
+        const { repeat: _old, rd: _oldRd, ...rest } = r;
+        await updateReminder({ ...rest, text, due, ...(repeat ? { repeat, rd } : {}) });
         break;
       }
       case 'delete': {
@@ -49,7 +52,7 @@ module.exports = async (req, res) => {
         return fail('Невідома дія.');
     }
     const items = await listReminders(chatId);
-    return res.status(200).json({ ok: true, items: items.map(({ id, due: d, text: t }) => ({ id, due: d, text: t })) });
+    return res.status(200).json({ ok: true, items: items.map((r) => ({ id: r.id, due: r.due, text: r.text, repeat: r.repeat || null, repeatLabel: repeatLabel(r) })) });
   } catch (e) {
     console.error(e);
     return fail('Щось пішло не так. Спробуй ще раз.', 500);

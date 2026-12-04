@@ -40,6 +40,10 @@
   .time { flex: 0 0 48px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--accent); padding-top: 1px; }
   .txt { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .chev { color: var(--hint); opacity: .6; padding-top: 1px; }
+  .rep { display: block; margin-top: 3px; font-size: 13px; color: var(--hint); }
+  .seg { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+  .seg button { border: 0; border-radius: 999px; padding: 8px 13px; font-size: 14px; cursor: pointer; background: var(--card); color: var(--text); }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
 
   .empty { text-align: center; color: var(--hint); padding: 70px 24px; }
   .empty b { display: block; color: var(--text); font-size: 18px; margin-bottom: 6px; }
@@ -115,6 +119,9 @@
       </div>
       <div class="when" id="when"></div>
       <div class="chips" id="chips"></div>
+
+      <label class="cap">Повторювати</label>
+      <div class="seg" id="repeat"></div>
 
       <div class="err" id="err"></div>
       <button type="submit" class="save" id="save">Зберегти</button>
@@ -204,6 +211,12 @@ function render() {
       b.innerHTML = '<span class="time"></span><span class="txt"></span><span class="chev">›</span>';
       b.querySelector('.time').textContent = hm(new Date(it.due));
       b.querySelector('.txt').textContent = it.text;
+      if (it.repeat) {
+        const r = document.createElement('span');
+        r.className = 'rep';
+        r.textContent = '🔁 ' + it.repeatLabel;
+        b.querySelector('.txt').appendChild(r);
+      }
       b.onclick = () => openEditor(it);
       box.appendChild(b);
     }
@@ -241,6 +254,19 @@ for (const [label, fn] of CHIPS) {
   c.onclick = () => { tap(); setWhen(fn()); };
   $('chips').appendChild(c);
 }
+const REPEATS = [[null, 'Ні'], ['daily', 'Щодня'], ['weekdays', 'По буднях'], ['weekly', 'Щотижня'], ['monthly', 'Щомісяця'], ['yearly', 'Щороку']];
+let repeat = null;
+function setRepeat(v) {
+  repeat = v;
+  for (const b of $('repeat').children) b.setAttribute('aria-pressed', String((b.dataset.v || null) === v));
+}
+for (const [v, label] of REPEATS) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.textContent = label; if (v) b.dataset.v = v;
+  b.onclick = () => { tap(); setRepeat(v); };
+  $('repeat').appendChild(b);
+}
+
 $('date').oninput = updateWhen;
 $('time').oninput = updateWhen;
 
@@ -249,6 +275,7 @@ function openEditor(it) {
   $('sheet-title').textContent = it ? 'Змінити нагадування' : 'Нове нагадування';
   $('text').value = it ? it.text : '';
   setWhen(it ? new Date(it.due) : (() => { const d = new Date(Date.now() + 3600000); d.setMinutes(0, 0, 0); return d; })());
+  setRepeat(it ? it.repeat : null);
   $('delete').hidden = !it;
   $('err').textContent = '';
   document.body.style.overflow = 'hidden';
@@ -283,7 +310,7 @@ $('form').onsubmit = async (e) => {
   if (isNaN(due) || due <= Date.now()) { $('err').textContent = 'Вибери час у майбутньому.'; haptic('error'); return; }
   $('save').disabled = true;
   try {
-    await api(editing ? 'update' : 'add', { id: editing, text, due });
+    await api(editing ? 'update' : 'add', { id: editing, text, due, repeat });
     haptic('success');
     closeEditor();
     toast(editing ? 'Збережено' : 'Додано');

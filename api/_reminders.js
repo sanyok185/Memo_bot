@@ -236,13 +236,104 @@ function parse(input, nowMs) {
   return { due, text: cleanText(rest) };
 }
 
+// ---------- Регулярні нагадування ----------
+const REPEATS = ['daily', 'weekdays', 'weekly', 'monthly', 'yearly'];
+const WD_SHORT = ['нд', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+const WD_ACC = { неділ: 'неділю', понеділ: 'понеділок', вівтор: 'вівторок', серед: 'середу', четвер: 'четвер', пятниц: 'пʼятницю', субот: 'суботу' };
+
+const weekdayOf = (ms) => { const w = wall(ms); return new Date(Date.UTC(w.y, w.mo - 1, w.d)).getUTCDay(); };
+const daysIn = (y, mo) => new Date(Date.UTC(y, mo, 0)).getUTCDate();
+
+function addDays(ms, n) {
+  const w = wall(ms);
+  const t = new Date(Date.UTC(w.y, w.mo - 1, w.d + n));
+  return fromWall(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate(), w.h, w.mi);
+}
+
+function step(ms, r) {
+  const w = wall(ms);
+  switch (r.repeat) {
+    case 'daily': return addDays(ms, 1);
+    case 'weekdays': { let t = addDays(ms, 1); while ([0, 6].includes(weekdayOf(t))) t = addDays(t, 1); return t; }
+    case 'weekly': return addDays(ms, 7);
+    case 'monthly': {
+      const y = w.mo === 12 ? w.y + 1 : w.y, mo = w.mo === 12 ? 1 : w.mo + 1;
+      return fromWall(y, mo, Math.min(r.rd || w.d, daysIn(y, mo)), w.h, w.mi);
+    }
+    case 'yearly': return fromWall(w.y + 1, w.mo, Math.min(r.rd || w.d, daysIn(w.y + 1, w.mo)), w.h, w.mi);
+    default: return null;
+  }
+}
+
+// Наступний раз після nowMs
+function nextDue(r, nowMs) {
+  let due = r.due;
+  for (let i = 0; i < 1000 && due <= nowMs; i++) due = step(due, r);
+  return due;
+}
+
+function repeatLabel(r) {
+  if (!r || !r.repeat) return '';
+  if (r.repeat === 'daily') return 'щодня';
+  if (r.repeat === 'weekdays') return 'по буднях';
+  if (r.repeat === 'weekly') return `щотижня (${WD_SHORT[weekdayOf(r.due)]})`;
+  if (r.repeat === 'monthly') return `щомісяця, ${r.rd || wall(r.due).d} числа`;
+  if (r.repeat === 'yearly') return 'щороку';
+  return '';
+}
+
+// Розбирає фразу з можливим повтором. Повертає { due, text, repeat, rd }, { error } або null
+function parseFull(input, nowMs) {
+  let text = ` ${input.trim()} `;
+  let repeat = null, rd = null, evening = false;
+  const cut = (re) => { const m = text.match(re); if (m) text = text.slice(0, m.index) + ' ' + text.slice(m.index + m[0].length); return m; };
+
+  if (cut(rx(`${B}(?:щодня|щоденно|(?:кожн(?:ий|ого)|кожен)\\s+д(?:ень|ня))${E}`))) repeat = 'daily';
+  else if (cut(rx(`${B}щоранку${E}`))) repeat = 'daily';
+  else if (cut(rx(`${B}щовечора${E}`))) { repeat = 'daily'; evening = true; }
+  else if (cut(rx(`${B}(?:по\\s+буднях|(?:в|у)\\s+будні(?:\\s+дні)?|щобудня|по\\s+робочих(?:\\s+днях)?|кожного\\s+буднього\\s+дня)${E}`))) repeat = 'weekdays';
+
+  if (!repeat) {
+    const m = cut(rx(`${B}(?:що|(?:кожн(?:ий|ого|у|е|ої)|кожен)\\s+)(понеділ|вівтор|серед|четвер|п['’ʼ]?ятниц|субот|неділ)\\p{L}*${E}`));
+    if (m) { repeat = 'weekly'; text = ` в ${WD_ACC[m[1].toLowerCase().replace(/['’ʼ]/g, '')]} ${text}`; }
+  }
+  if (!repeat && cut(rx(`${B}(?:щотижня|щотижнево|(?:кожн(?:ий|ого)|кожен)\\s+тиж(?:ня|день))${E}`))) repeat = 'weekly';
+  if (!repeat && cut(rx(`${B}(?:щороку|щорічно|(?:кожн(?:ий|ого)|кожен)\\s+р(?:оку|ік))${E}`))) repeat = 'yearly';
+
+  // «кожного 5 числа», «щомісяця 5 числа», «щомісяця»
+  const monthWord = rx(`${B}(?:щомісяця|щомісячно|(?:кожн(?:ий|ого)|кожен)\\s+місяц(?:я|ь))${E}`);
+  if (!repeat && text.match(monthWord)) { cut(monthWord); repeat = 'monthly'; }
+  const dayNum = cut(rx(`${B}(?:кожного\\s+)?(\\d{1,2})(?:-?(?:го|е))?\\s+числа${E}`));
+  if (dayNum) { repeat = 'monthly'; rd = Math.min(31, Math.max(1, +dayNum[1])); }
+
+  let result = parse(text, nowMs);
+  if (!repeat) return result;
+  if (!result) result = parse(`о 9 ${text}`, nowMs); // повтор без часу — о 9:00
+  if (!result || result.error) return result || null;
+
+  let due = result.due;
+  const w = wall(due);
+  if (evening && w.h < 12) due = fromWall(w.y, w.mo, w.d, w.h + 12, w.mi);
+  if (repeat === 'monthly') {
+    const n = wall(nowMs);
+    const day = rd || w.d;
+    due = fromWall(n.y, n.mo, Math.min(day, daysIn(n.y, n.mo)), wall(due).h, wall(due).mi);
+    if (due <= nowMs) due = step(due, { repeat, rd: day });
+    rd = day;
+  }
+  if (repeat === 'weekdays') while ([0, 6].includes(weekdayOf(due))) due = addDays(due, 1);
+  if (repeat === 'yearly') rd = wall(due).d;
+  if (due <= nowMs) due = nextDue({ due, repeat, rd }, nowMs);
+  return { due, text: result.text, repeat, rd };
+}
+
 // ---------- Збереження ----------
 // rem:due  — відсортований набір: id → час спрацювання
 // rem:<id> — JSON нагадування
 // rem:chat:<chatId> — набір id нагадувань цього чату
-async function addReminder(chatId, due, text, who) {
+async function addReminder(chatId, due, text, who, repeat = null, rd = null) {
   const id = await redis('INCR', 'rem:seq');
-  await redis('SET', `rem:${id}`, JSON.stringify({ chatId, due, text, who }));
+  await redis('SET', `rem:${id}`, JSON.stringify({ chatId, due, text, who, ...(repeat ? { repeat, rd } : {}) }));
   await redis('SADD', `rem:chat:${chatId}`, id);
   await redis('ZADD', 'rem:due', due, id);
   return id;
@@ -321,8 +412,17 @@ async function fireDue(nowMs) {
     if ((await redis('ZREM', 'rem:due', id)) !== 1) continue;
     const raw = await redis('GET', `rem:${id}`);
     if (!raw) continue;
-    const { chatId, text } = JSON.parse(raw);
-    const r = await send(chatId, `⏰ ${escapeHtml(text)}`, firedButtons(id));
+    const rem = { id, ...JSON.parse(raw) };
+    const { chatId, text } = rem;
+    let note = '';
+    if (rem.repeat) {
+      const next = nextDue(rem, nowMs);
+      await redis('SET', `rem:${id}`, JSON.stringify({ ...JSON.parse(raw), due: next }));
+      await redis('ZADD', 'rem:due', next, id);
+      note = `\n\n🔁 ${repeatLabel(rem)} · наступне ${fmt(next)}`;
+    }
+    const r = await send(chatId, `⏰ ${escapeHtml(text)}${note}`, firedButtons(id));
+    if (rem.repeat) { sent++; continue; }
     if (!r.ok && r.error_code !== 403 && r.error_code !== 400) {
       // Тимчасова помилка Telegram: спробуємо наступної хвилини
       await redis('ZADD', 'rem:due', nowMs + 60e3, id);
@@ -358,4 +458,4 @@ function verifyInitData(initData, maxAgeSec = 7 * 86400) {
 const isAdmin = (chatId) => String(chatId) === String(process.env.ADMIN_CHAT_ID || '').trim();
 const isAllowed = (chatId) => !ALLOWED.length || ALLOWED.includes(String(chatId));
 
-module.exports = { redis, tomorrowAt, parse, fmt, send, edit, tg, getReminder, updateReminder, setPendingEdit, getPendingEdit, clearPendingEdit, escapeHtml, addReminder, listReminders, listAll, removeReminder, fireDue, isAllowed, isAdmin, verifyInitData };
+module.exports = { redis, tomorrowAt, parse, parseFull, repeatLabel, REPEATS, wall, fmt, send, edit, tg, getReminder, updateReminder, setPendingEdit, getPendingEdit, clearPendingEdit, escapeHtml, addReminder, listReminders, listAll, removeReminder, fireDue, isAllowed, isAdmin, verifyInitData };
