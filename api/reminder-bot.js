@@ -19,6 +19,9 @@ const HELP = [
   '/list — твої нагадування: натисни на будь-яке, щоб змінити чи видалити',
 ].join('\n');
 
+let appUrl = '';
+const appButton = () => (appUrl ? [[{ text: '📋 Відкрити нагадування', web_app: { url: appUrl } }]] : undefined);
+
 const short = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
 // ---------- Клавіатури ----------
@@ -54,10 +57,12 @@ async function handleMessage(msg) {
   if (command) await clearPendingEdit(chatId);
 
   if (command === '/start' || command === '/help') {
-    return send(chatId, `${HELP}\n\nТвій chat id: <code>${chatId}</code>`);
+    return send(chatId, `${HELP}\n\nЗручно змінювати й видаляти — в застосунку (кнопка нижче або «Нагадування» біля поля вводу).\n\nТвій chat id: <code>${chatId}</code>`, appButton());
   }
 
   if (command === '/cancel') return send(chatId, 'Гаразд, нічого не змінюю.');
+
+  if (command === '/app') return send(chatId, 'Тут можна додавати, змінювати й видаляти нагадування:', appButton());
 
   if (command === '/list') {
     const v = await listView(chatId);
@@ -169,6 +174,7 @@ module.exports = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).end();
   // Telegram додає цей заголовок до кожного запиту, тож чужі запити сюди не пройдуть
   if (req.headers['x-telegram-bot-api-secret-token'] !== process.env.REMINDER_SECRET) return res.status(401).end();
+  appUrl = `https://${req.headers.host}/app/`;
 
   let update = req.body;
   if (typeof update === 'string') {

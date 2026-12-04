@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Нагадування</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --bg: var(--tg-theme-secondary-bg-color, #f1f1f4);
+    --card: var(--tg-theme-section-bg-color, var(--tg-theme-bg-color, #fff));
+    --text: var(--tg-theme-text-color, #111);
+    --hint: var(--tg-theme-hint-color, #8a8a92);
+    --accent: var(--tg-theme-button-color, #2f80ed);
+    --accent-text: var(--tg-theme-button-text-color, #fff);
+    --link: var(--tg-theme-link-color, var(--accent));
+    --danger: var(--tg-theme-destructive-text-color, #e5484d);
+    --section-head: var(--tg-theme-section-header-text-color, var(--hint));
+    --line: color-mix(in srgb, var(--hint) 22%, transparent);
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; }
+  body { padding: 12px 14px calc(110px + env(safe-area-inset-bottom)); min-height: 100vh; }
+  button, input, textarea { font: inherit; color: inherit; }
+
+  header { display: flex; align-items: baseline; justify-content: space-between; padding: 6px 4px 14px; }
+  h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.02em; }
+  .count { color: var(--hint); font-size: 15px; }
+
+  .group { margin-bottom: 18px; }
+  .group h2 { margin: 0 0 6px 4px; font-size: 13px; font-weight: 600; text-transform: uppercase;
+    letter-spacing: 0.04em; color: var(--section-head); }
+  .list { background: var(--card); border-radius: var(--radius); overflow: hidden; }
+  .item { display: flex; gap: 14px; align-items: flex-start; width: 100%; padding: 12px 14px;
+    background: none; border: 0; text-align: left; cursor: pointer; position: relative; }
+  .item + .item::before { content: ""; position: absolute; top: 0; left: 76px; right: 0; height: 1px; background: var(--line); }
+  .item:active { background: color-mix(in srgb, var(--hint) 12%, transparent); }
+  .time { flex: 0 0 48px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--accent); padding-top: 1px; }
+  .txt { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .chev { color: var(--hint); opacity: .6; padding-top: 1px; }
+
+  .empty { text-align: center; color: var(--hint); padding: 70px 24px; }
+  .empty b { display: block; color: var(--text); font-size: 18px; margin-bottom: 6px; }
+  .empty .big { font-size: 46px; margin-bottom: 10px; }
+
+  .fab { position: fixed; left: 14px; right: 14px; bottom: calc(14px + env(safe-area-inset-bottom));
+    padding: 14px; border: 0; border-radius: var(--radius); background: var(--accent); color: var(--accent-text);
+    font-weight: 600; font-size: 16px; cursor: pointer; box-shadow: 0 6px 20px rgba(0,0,0,.12); }
+  .fab:active { filter: brightness(.95); }
+
+  /* Нижня панель редагування */
+  .shade { position: fixed; inset: 0; background: rgba(0,0,0,.35); opacity: 0; pointer-events: none; transition: opacity .2s; }
+  .sheet { position: fixed; left: 0; right: 0; bottom: 0; max-height: 92vh; overflow-y: auto;
+    background: var(--bg); border-radius: 18px 18px 0 0; padding: 8px 14px calc(18px + env(safe-area-inset-bottom));
+    transform: translateY(105%); transition: transform .25s cubic-bezier(.2,.8,.2,1); }
+  .open .shade { opacity: 1; pointer-events: auto; }
+  .open .sheet { transform: none; }
+  .grip { width: 38px; height: 5px; border-radius: 3px; background: var(--line); margin: 0 auto 10px; }
+  .sheet-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+  .sheet-head h3 { margin: 0; font-size: 18px; }
+  .link { background: none; border: 0; color: var(--link); padding: 6px 2px; cursor: pointer; font-size: 16px; }
+
+  label.cap { display: block; margin: 0 0 6px 4px; font-size: 13px; font-weight: 600; text-transform: uppercase;
+    letter-spacing: 0.04em; color: var(--section-head); }
+  .field { background: var(--card); border-radius: var(--radius); margin-bottom: 16px; overflow: hidden; }
+  textarea { display: block; width: 100%; min-height: 84px; resize: none; border: 0; outline: 0; background: none; padding: 12px 14px; }
+  .row { display: flex; }
+  .row input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; padding: 12px 14px; font-variant-numeric: tabular-nums;
+    min-height: 48px; color-scheme: light dark; }
+  .row input + input { border-left: 1px solid var(--line); }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: -6px 0 18px; }
+  .chip { border: 0; border-radius: 999px; padding: 7px 12px; font-size: 14px; cursor: pointer;
+    background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--link); }
+  .chip:active { filter: brightness(.92); }
+  .when { margin: -8px 4px 16px; color: var(--hint); font-size: 14px; }
+  .save { width: 100%; padding: 14px; border: 0; border-radius: var(--radius); background: var(--accent); color: var(--accent-text);
+    font-weight: 600; font-size: 16px; cursor: pointer; }
+  .save:disabled { opacity: .5; }
+  .delete { width: 100%; margin-top: 10px; padding: 13px; border: 0; border-radius: var(--radius); background: var(--card);
+    color: var(--danger); font-size: 16px; cursor: pointer; }
+  .err { color: var(--danger); font-size: 14px; margin: -6px 4px 12px; min-height: 0; }
+
+  .toast { position: fixed; left: 50%; top: 14px; transform: translate(-50%, -150%); background: rgba(30,30,30,.92); color: #fff;
+    padding: 9px 16px; border-radius: 999px; font-size: 14px; transition: transform .25s; z-index: 10; white-space: nowrap; }
+  .toast.show { transform: translate(-50%, 0); }
+  .loading { text-align: center; color: var(--hint); padding: 60px 0; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>Нагадування</h1>
+    <span class="count" id="count"></span>
+  </header>
+  <main id="list"><div class="loading">Завантажую…</div></main>
+  <button class="fab" id="add">＋ Нове нагадування</button>
+
+  <div id="editor">
+    <div class="shade" id="shade"></div>
+    <form class="sheet" id="form" autocomplete="off">
+      <div class="grip"></div>
+      <div class="sheet-head">
+        <h3 id="sheet-title">Нове нагадування</h3>
+        <button type="button" class="link" id="cancel">Скасувати</button>
+      </div>
+
+      <label class="cap" for="text">Про що нагадати</label>
+      <div class="field"><textarea id="text" maxlength="1000" placeholder="Наприклад: купити банани"></textarea></div>
+
+      <label class="cap">Коли</label>
+      <div class="field row">
+        <input type="date" id="date" required>
+        <input type="time" id="time" required>
+      </div>
+      <div class="when" id="when"></div>
+      <div class="chips" id="chips"></div>
+
+      <div class="err" id="err"></div>
+      <button type="submit" class="save" id="save">Зберегти</button>
+      <button type="button" class="delete" id="delete" hidden>Видалити нагадування</button>
+    </form>
+  </div>
+  <div class="toast" id="toast"></div>
+
+<script>
+const tg = window.Telegram && Telegram.WebApp;
+const $ = (id) => document.getElementById(id);
+let items = [];
+let editing = null; // id нагадування, яке змінюємо, або null для нового
+
+if (tg) { tg.ready(); tg.expand(); }
+const haptic = (type) => { try { tg.HapticFeedback.notificationOccurred(type); } catch (e) {} };
+const tap = () => { try { tg.HapticFeedback.impactOccurred('light'); } catch (e) {} };
+
+// ---------- Робота з сервером ----------
+async function api(action, data = {}) {
+  const r = await fetch('/api/app', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ initData: tg ? tg.initData : '', action, ...data }),
+  });
+  const json = await r.json().catch(() => ({}));
+  if (!json.ok) throw new Error(json.error || 'Немає звʼязку. Спробуй ще раз.');
+  items = json.items;
+  render();
+}
+
+// ---------- Дати ----------
+const pad = (n) => String(n).padStart(2, '0');
+const dayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const hm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+function dayTitle(d) {
+  const today = new Date();
+  const tomorrow = new Date(); tomorrow.setDate(today.getDate() + 1);
+  if (dayKey(d) === dayKey(today)) return 'Сьогодні';
+  if (dayKey(d) === dayKey(tomorrow)) return 'Завтра';
+  const opts = { weekday: 'short', day: 'numeric', month: 'long' };
+  if (d.getFullYear() !== today.getFullYear()) opts.year = 'numeric';
+  return d.toLocaleDateString('uk-UA', opts);
+}
+
+function relative(ms) {
+  const diff = ms - Date.now();
+  if (diff <= 0) return 'Цей час уже минув';
+  const min = Math.round(diff / 60000);
+  if (min < 60) return `через ${min} хв`;
+  const h = Math.floor(min / 60), m = min % 60;
+  if (h < 24) return `через ${h} год` + (m ? ` ${m} хв` : '');
+  const days = Math.round(diff / 86400000);
+  const n10 = days % 10, n100 = days % 100;
+  const word = n10 === 1 && n100 !== 11 ? 'день' : n10 >= 2 && n10 <= 4 && (n100 < 12 || n100 > 14) ? 'дні' : 'днів';
+  return `через ${days} ${word}`;
+}
+
+// ---------- Список ----------
+function render() {
+  $('count').textContent = items.length ? `${items.length}` : '';
+  const list = $('list');
+  list.innerHTML = '';
+  if (!items.length) {
+    list.innerHTML = '<div class="empty"><div class="big">🔔</div><b>Нагадувань немає</b>Натисни кнопку внизу, щоб додати перше.</div>';
+    return;
+  }
+  const groups = new Map();
+  for (const it of items) {
+    const d = new Date(it.due);
+    const key = dayKey(d);
+    if (!groups.has(key)) groups.set(key, { title: dayTitle(d), items: [] });
+    groups.get(key).items.push(it);
+  }
+  for (const g of groups.values()) {
+    const sec = document.createElement('section');
+    sec.className = 'group';
+    const h = document.createElement('h2');
+    h.textContent = g.title;
+    const box = document.createElement('div');
+    box.className = 'list';
+    for (const it of g.items) {
+      const b = document.createElement('button');
+      b.className = 'item';
+      b.type = 'button';
+      b.innerHTML = '<span class="time"></span><span class="txt"></span><span class="chev">›</span>';
+      b.querySelector('.time').textContent = hm(new Date(it.due));
+      b.querySelector('.txt').textContent = it.text;
+      b.onclick = () => openEditor(it);
+      box.appendChild(b);
+    }
+    sec.append(h, box);
+    list.appendChild(sec);
+  }
+}
+
+// ---------- Редактор ----------
+function setWhen(d) {
+  $('date').value = dayKey(d);
+  $('time').value = hm(d);
+  updateWhen();
+}
+function currentDue() {
+  if (!$('date').value || !$('time').value) return NaN;
+  return new Date(`${$('date').value}T${$('time').value}`).getTime();
+}
+function updateWhen() {
+  const due = currentDue();
+  $('when').textContent = isNaN(due) ? '' : `${dayTitle(new Date(due))}, ${relative(due)}`;
+  $('err').textContent = '';
+}
+
+const CHIPS = [
+  ['+10 хв', () => { const d = new Date(Date.now() + 10 * 60000); d.setSeconds(0); return d; }],
+  ['+1 год', () => { const d = new Date(Date.now() + 3600000); d.setSeconds(0); return d; }],
+  ['Сьогодні 18:00', () => { const d = new Date(); d.setHours(18, 0, 0, 0); return d; }],
+  ['Завтра 9:00', () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d; }],
+  ['Через тиждень', () => { const d = new Date(currentDue() || Date.now()); d.setDate(d.getDate() + 7); return d; }],
+];
+for (const [label, fn] of CHIPS) {
+  const c = document.createElement('button');
+  c.type = 'button'; c.className = 'chip'; c.textContent = label;
+  c.onclick = () => { tap(); setWhen(fn()); };
+  $('chips').appendChild(c);
+}
+$('date').oninput = updateWhen;
+$('time').oninput = updateWhen;
+
+function openEditor(it) {
+  editing = it ? it.id : null;
+  $('sheet-title').textContent = it ? 'Змінити нагадування' : 'Нове нагадування';
+  $('text').value = it ? it.text : '';
+  setWhen(it ? new Date(it.due) : (() => { const d = new Date(Date.now() + 3600000); d.setMinutes(0, 0, 0); return d; })());
+  $('delete').hidden = !it;
+  $('err').textContent = '';
+  document.body.style.overflow = 'hidden';
+  $('editor').classList.add('open');
+  if (tg) tg.BackButton.show();
+  if (!it) setTimeout(() => $('text').focus(), 250);
+}
+function closeEditor() {
+  $('editor').classList.remove('open');
+  document.body.style.overflow = '';
+  document.activeElement && document.activeElement.blur();
+  if (tg) tg.BackButton.hide();
+}
+$('cancel').onclick = closeEditor;
+$('shade').onclick = closeEditor;
+if (tg) tg.BackButton.onClick(closeEditor);
+$('add').onclick = () => { tap(); openEditor(null); };
+
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.remove('show'), 1800);
+}
+
+$('form').onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $('text').value.trim();
+  const due = currentDue();
+  if (!text) { $('err').textContent = 'Напиши, про що нагадати.'; haptic('error'); return; }
+  if (isNaN(due) || due <= Date.now()) { $('err').textContent = 'Вибери час у майбутньому.'; haptic('error'); return; }
+  $('save').disabled = true;
+  try {
+    await api(editing ? 'update' : 'add', { id: editing, text, due });
+    haptic('success');
+    closeEditor();
+    toast(editing ? 'Збережено' : 'Додано');
+  } catch (err) {
+    $('err').textContent = err.message;
+    haptic('error');
+  } finally {
+    $('save').disabled = false;
+  }
+};
+
+function confirmDelete() {
+  return new Promise((ok) => (tg && tg.showConfirm ? tg.showConfirm('Видалити це нагадування?', ok) : ok(confirm('Видалити це нагадування?'))));
+}
+$('delete').onclick = async () => {
+  if (!(await confirmDelete())) return;
+  try {
+    await api('delete', { id: editing });
+    haptic('success');
+    closeEditor();
+    toast('Видалено');
+  } catch (err) {
+    $('err').textContent = err.message;
+  }
+};
+
+// ---------- Старт ----------
+api('list').catch((err) => {
+  $('list').innerHTML = '<div class="empty"><div class="big">🔒</div><b></b></div>';
+  $('list').querySelector('b').textContent = err.message;
+  $('add').hidden = true;
+});
+</script>
+</body>
+</html>

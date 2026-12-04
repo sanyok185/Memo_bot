@@ -11,13 +11,17 @@ module.exports = async (req, res) => {
     const r = await tg('setWebhook', { url, secret_token: secret, allowed_updates: ['message', 'callback_query'] });
     await tg('setMyCommands', {
       commands: [
+        { command: 'app', description: 'Відкрити застосунок' },
         { command: 'list', description: 'Усі нагадування' },
         { command: 'cancel', description: 'Скасувати зміну' },
         { command: 'help', description: 'Як писати нагадування' },
         { command: 'all', description: 'Нагадування всіх (для власника)' },
       ],
     });
-    return res.status(200).json({ webhook: url, telegram: r });
+    const menu = await tg('setChatMenuButton', {
+      menu_button: { type: 'web_app', text: 'Нагадування', web_app: { url: `https://${req.headers.host}/app/` } },
+    });
+    return res.status(200).json({ webhook: url, telegram: r, menuButton: menu.ok });
   }
 
   try {

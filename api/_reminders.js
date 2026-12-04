@@ -7,6 +7,8 @@
 //   ALLOWED_CHAT_IDS     — необов'язково: твій chat id, щоб ботом не користувався ніхто інший
 //   BOT_TZ               — необов'язково, за замовчуванням Europe/Kyiv
 
+const crypto = require('crypto');
+
 const TZ = process.env.BOT_TZ || 'Europe/Kyiv';
 const ALLOWED = (process.env.ALLOWED_CHAT_IDS || '')
   .split(',')
@@ -308,7 +310,22 @@ async function fireDue(nowMs) {
   return sent;
 }
 
+// Перевіряє підпис даних, які Telegram передає міні-застосунку. Повертає користувача або null.
+function verifyInitData(initData, maxAgeSec = 7 * 86400) {
+  if (!initData || typeof initData !== 'string') return null;
+  const params = new URLSearchParams(initData);
+  const hash = params.get('hash');
+  if (!hash) return null;
+  params.delete('hash');
+  const check = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join('\n');
+  const secret = crypto.createHmac('sha256', 'WebAppData').update(process.env.REMINDER_BOT_TOKEN || '').digest();
+  const expected = crypto.createHmac('sha256', secret).update(check).digest('hex');
+  if (expected.length !== hash.length || !crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(hash))) return null;
+  if (Date.now() / 1000 - Number(params.get('auth_date') || 0) > maxAgeSec) return null;
+  try { return JSON.parse(params.get('user')); } catch (e) { return null; }
+}
+
 const isAdmin = (chatId) => String(chatId) === String(process.env.ADMIN_CHAT_ID || '').trim();
 const isAllowed = (chatId) => !ALLOWED.length || ALLOWED.includes(String(chatId));
 
-module.exports = { parse, fmt, send, edit, tg, getReminder, updateReminder, setPendingEdit, getPendingEdit, clearPendingEdit, escapeHtml, addReminder, listReminders, listAll, removeReminder, fireDue, isAllowed, isAdmin };
+module.exports = { parse, fmt, send, edit, tg, getReminder, updateReminder, setPendingEdit, getPendingEdit, clearPendingEdit, escapeHtml, addReminder, listReminders, listAll, removeReminder, fireDue, isAllowed, isAdmin, verifyInitData };
