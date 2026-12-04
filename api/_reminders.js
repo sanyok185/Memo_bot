@@ -73,61 +73,144 @@ function fmt(ms) {
 }
 
 // ---------- Розбір «коли + що» ----------
-const UNITS = {
-  хв: 60e3, хвилин: 60e3, хвилину: 60e3, хвилини: 60e3,
-  год: 3600e3, годин: 3600e3, годину: 3600e3, години: 3600e3,
-  дн: 86400e3, день: 86400e3, дні: 86400e3, днів: 86400e3,
-};
+// Розуміє звичайні фрази: «сьогодні в 12:50 купити банан», «нагадай завтра о 9 подзвонити»,
+// «в п'ятницю о 18:00 спортзал», «25.12 о 10 привітати Олю», «через 30 хв духовка», «о 7 вечора вигуляти пса».
+const B = '(?<![\\p{L}\\d])';
+const E = '(?![\\p{L}\\d])';
+const PREP = '(?:(?:в|у|о|об|на|до)\\s+)?';
+const PART = '(?:\\s+(ранку|вечора|дня|ночі|вечером))?';
+const rx = (src) => new RegExp(src, 'iu');
+
+const WEEKDAYS = [
+  ['неділ', 0], ['понеділ', 1], ['вівтор', 2], ['серед', 3], ['четвер', 4], ['п[\'’ʼ]?ятниц', 5], ['субот', 6],
+];
+
+function unitMs(word) {
+  const w = word.toLowerCase();
+  if (w.startsWith('хв')) return 60e3;
+  if (w.startsWith('год')) return 3600e3;
+  if (w.startsWith('дн') || w === 'день' || w === 'добу') return 86400e3;
+  if (w.startsWith('тиж')) return 7 * 86400e3;
+  return 0;
+}
 
 function validDate(y, mo, d, h, mi) {
   if (h > 23 || mi > 59 || mo < 1 || mo > 12 || d < 1) return false;
   return d <= new Date(Date.UTC(y, mo, 0)).getUTCDate();
 }
 
-// Повертає { due, text }, { error } або null (формат не розпізнано)
+function adjustHour(h, part) {
+  if (!part) return h;
+  part = part.toLowerCase();
+  if ((part.startsWith('веч') || part === 'дня') && h < 12) return h + 12;
+  if (part === 'ночі' && h === 12) return 0;
+  return h;
+}
+
+function cleanText(s) {
+  return s
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^(нагада\p{L}*|нагадування)[\s,:]*(мені\s+)?/iu, '')
+    .replace(/^(?:(?:в|у|о|об|на|що|про|щоб)\s+)+/iu, '')
+    .replace(/^[\s,.:;—–-]+|[\s,;—–-]+$/gu, '')
+    .trim();
+}
+
+// Повертає { due, text }, { error } або null (час не знайдено)
 function parse(input, nowMs) {
-  const text = input.trim();
+  let rest = ` ${input.trim()} `;
   const now = wall(nowMs);
-  let m;
+  const take = (re) => {
+    const m = rest.match(re);
+    if (m) rest = rest.slice(0, m.index) + ' ' + rest.slice(m.index + m[0].length);
+    return m;
+  };
 
-  if ((m = text.match(/^через\s+(\d+)?\s*([а-яіїє]+)\.?\s+([\s\S]+)$/i))) {
-    const unit = UNITS[m[2].toLowerCase()];
-    if (unit) return { due: nowMs + Number(m[1] || 1) * unit, text: m[3].trim() };
-  }
-
-  if ((m = text.match(/^(сьогодні|завтра|післязавтра)\s+(\d{1,2})[:.](\d{2})\s+([\s\S]+)$/i))) {
-    const shift = { сьогодні: 0, завтра: 1, післязавтра: 2 }[m[1].toLowerCase()];
-    const day = new Date(Date.UTC(now.y, now.mo - 1, now.d + shift));
-    const h = +m[2], mi = +m[3];
-    if (!validDate(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), h, mi)) return { error: 'date' };
-    return { due: fromWall(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), h, mi), text: m[4].trim() };
-  }
-
-  if ((m = text.match(/^(\d{1,2})\.(\d{1,2})(?:\.(\d{2,4}))?\s+(\d{1,2})[:.](\d{2})\s+([\s\S]+)$/))) {
-    const [, d, mo, y, h, mi, what] = m;
-    let year = y ? Number(y) + (y.length === 2 ? 2000 : 0) : now.y;
-    if (!validDate(year, +mo, +d, +h, +mi)) return { error: 'date' };
-    let due = fromWall(year, +mo, +d, +h, +mi);
-    if (!y && due <= nowMs) {
-      year += 1;
-      if (!validDate(year, +mo, +d, +h, +mi)) return { error: 'date' };
-      due = fromWall(year, +mo, +d, +h, +mi);
+  // «через 30 хв», «через годину», «через 2 дні»
+  const rel = take(rx(`${B}через\\s+(?:(\\d+)\\s*)?(хв\\p{L}*|хвилин\\p{L}*|год\\p{L}*|дн\\p{L}*|день|добу|тиж\\p{L}*)${E}\\.?`));
+  if (rel) {
+    const unit = unitMs(rel[2]);
+    if (unit) {
+      take(rx(`${B}сьогодні${E}`));
+      return { due: nowMs + Number(rel[1] || 1) * unit, text: cleanText(rest) };
     }
-    return { due, text: what.trim() };
   }
 
-  if ((m = text.match(/^(\d{1,2})[:.](\d{2})\s+([\s\S]+)$/))) {
-    const h = +m[1], mi = +m[2];
-    if (h > 23 || mi > 59) return { error: 'date' };
-    let due = fromWall(now.y, now.mo, now.d, h, mi);
-    if (due <= nowMs) {
+  let y = now.y, mo = now.mo, d = now.d;
+  let dayGiven = false, yearGiven = false, weekday = null;
+
+  const day = take(rx(`${B}${PREP}(сьогодні|завтра|післязавтра)${E}`));
+  if (day) {
+    const shift = { сьогодні: 0, завтра: 1, післязавтра: 2 }[day[1].toLowerCase()];
+    const t = new Date(Date.UTC(now.y, now.mo - 1, now.d + shift));
+    y = t.getUTCFullYear(); mo = t.getUTCMonth() + 1; d = t.getUTCDate();
+    dayGiven = true;
+  }
+
+  if (!dayGiven) {
+    for (const [stem, num] of WEEKDAYS) {
+      if (take(rx(`${B}${PREP}${stem}\\p{L}*${E}`))) { weekday = num; dayGiven = true; break; }
+    }
+  }
+
+  // Час «12:50» (можна «о 7:30 вечора»)
+  let h = null, mi = 0;
+  const tm = take(rx(`${B}${PREP}(\\d{1,2}):(\\d{2})${E}${PART}`));
+  if (tm) { h = adjustHour(+tm[1], tm[3]); mi = +tm[2]; }
+
+  // «о 11.30» — це точно час, а не дата
+  if (h === null) {
+    const o = take(rx(`${B}(?:о|об)\\s+(\\d{1,2})\\.(\\d{2})${E}${PART}`));
+    if (o) { h = adjustHour(+o[1], o[3]); mi = +o[2]; }
+  }
+
+  // Дата «25.12» або «25.12.2027» (місяць 1–12, тож «11.30» датою не вважається)
+  if (!dayGiven) {
+    const dt = take(rx(`${B}${PREP}(\\d{1,2})\\.(0?[1-9]|1[0-2])(?:\\.(\\d{2,4}))?${E}`));
+    if (dt) {
+      d = +dt[1]; mo = +dt[2]; dayGiven = true;
+      if (dt[3]) { y = Number(dt[3]) + (dt[3].length === 2 ? 2000 : 0); yearGiven = true; }
+    }
+  }
+
+  // Час «12.50» (з крапкою) або «о 9» / «о 7 вечора»
+  if (h === null) {
+    const dotted = take(rx(`${B}${PREP}(\\d{1,2})\\.(\\d{2})${E}${PART}`));
+    if (dotted) { h = adjustHour(+dotted[1], dotted[3]); mi = +dotted[2]; }
+  }
+  if (h === null) {
+    const hourOnly = take(rx(`${B}(?:о|об|в|у|на)\\s+(\\d{1,2})(?:\\s*год\\p{L}*)?${E}${PART}`));
+    if (hourOnly) h = adjustHour(+hourOnly[1], hourOnly[2]);
+  }
+
+  if (h === null && !dayGiven) return null;
+  const timeGiven = h !== null;
+  if (!timeGiven) h = 9; // лише день без часу — нагадаю о 9:00
+
+  if (weekday !== null) {
+    let add = (weekday - new Date(Date.UTC(now.y, now.mo - 1, now.d)).getUTCDay() + 7) % 7;
+    if (add === 0 && fromWall(now.y, now.mo, now.d, h, mi) <= nowMs) add = 7;
+    const t = new Date(Date.UTC(now.y, now.mo - 1, now.d + add));
+    y = t.getUTCFullYear(); mo = t.getUTCMonth() + 1; d = t.getUTCDate();
+  }
+
+  if (!validDate(y, mo, d, h, mi)) return { error: 'date' };
+  let due = fromWall(y, mo, d, h, mi);
+
+  if (due <= nowMs) {
+    if (!dayGiven) {
+      // лише час, і він уже минув — значить завтра
       const t = new Date(Date.UTC(now.y, now.mo - 1, now.d + 1));
       due = fromWall(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate(), h, mi);
+    } else if (!yearGiven && !day && weekday === null) {
+      // дата без року вже минула — значить наступного року
+      if (!validDate(y + 1, mo, d, h, mi)) return { error: 'date' };
+      due = fromWall(y + 1, mo, d, h, mi);
     }
-    return { due, text: m[3].trim() };
   }
 
-  return null;
+  return { due, text: cleanText(rest) };
 }
 
 // ---------- Збереження ----------
