@@ -265,9 +265,29 @@ async function getReminder(id) {
 
 async function updateReminder(r) {
   const { id, ...data } = r;
-  await redis('SET', `rem:${id}`, JSON.stringify(data));
+  await redis('SET', `rem:${id}`, JSON.stringify(data)); // SET без EX знімає термін зберігання
+  await redis('SADD', `rem:chat:${data.chatId}`, id);
   await redis('ZADD', 'rem:due', data.due, id);
 }
+
+// Час «завтра о h:00» у часовому поясі бота
+function tomorrowAt(h, nowMs = Date.now()) {
+  const w = wall(nowMs);
+  const t = new Date(Date.UTC(w.y, w.mo - 1, w.d + 1));
+  return fromWall(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate(), h, 0);
+}
+
+const firedButtons = (id) => [
+  [
+    { text: '✅ Готово', callback_data: `done:${id}` },
+    { text: '+10 хв', callback_data: `snz:${id}:10` },
+    { text: '+1 год', callback_data: `snz:${id}:60` },
+  ],
+  [
+    { text: 'Завтра 9:00', callback_data: `snz:${id}:tm` },
+    { text: '✏️ Інший час', callback_data: `edit:${id}` },
+  ],
+];
 
 // Очікування нового тексту/часу після кнопки «Змінити» (діє 15 хвилин)
 const setPendingEdit = (chatId, id) => redis('SET', `rem:edit:${chatId}`, id, 'EX', 900);
@@ -302,14 +322,19 @@ async function fireDue(nowMs) {
     const raw = await redis('GET', `rem:${id}`);
     if (!raw) continue;
     const { chatId, text } = JSON.parse(raw);
-    const r = await send(chatId, `⏰ ${escapeHtml(text)}`);
+    const r = await send(chatId, `⏰ ${escapeHtml(text)}`, firedButtons(id));
     if (!r.ok && r.error_code !== 403 && r.error_code !== 400) {
       // Тимчасова помилка Telegram: спробуємо наступної хвилини
       await redis('ZADD', 'rem:due', nowMs + 60e3, id);
       continue;
     }
     await redis('SREM', `rem:chat:${chatId}`, id);
-    await redis('DEL', `rem:${id}`);
+    if (r.ok) {
+      // Тримаємо ще 7 днів, щоб кнопки «Відкласти» працювали
+      await redis('EXPIRE', `rem:${id}`, 7 * 86400);
+    } else {
+      await redis('DEL', `rem:${id}`);
+    }
     sent++;
   }
   return sent;
@@ -333,4 +358,4 @@ function verifyInitData(initData, maxAgeSec = 7 * 86400) {
 const isAdmin = (chatId) => String(chatId) === String(process.env.ADMIN_CHAT_ID || '').trim();
 const isAllowed = (chatId) => !ALLOWED.length || ALLOWED.includes(String(chatId));
 
-module.exports = { redis, parse, fmt, send, edit, tg, getReminder, updateReminder, setPendingEdit, getPendingEdit, clearPendingEdit, escapeHtml, addReminder, listReminders, listAll, removeReminder, fireDue, isAllowed, isAdmin, verifyInitData };
+module.exports = { redis, tomorrowAt, parse, fmt, send, edit, tg, getReminder, updateReminder, setPendingEdit, getPendingEdit, clearPendingEdit, escapeHtml, addReminder, listReminders, listAll, removeReminder, fireDue, isAllowed, isAdmin, verifyInitData };

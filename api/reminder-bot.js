@@ -2,7 +2,7 @@
 const {
   parse, fmt, send, edit, tg, escapeHtml,
   addReminder, getReminder, updateReminder, listReminders, listAll, removeReminder,
-  setPendingEdit, getPendingEdit, clearPendingEdit, isAllowed, isAdmin, redis,
+  setPendingEdit, getPendingEdit, clearPendingEdit, isAllowed, isAdmin, redis, tomorrowAt,
 } = require('./_reminders');
 
 const HELP = [
@@ -154,6 +154,21 @@ async function handleCallback(q) {
     await answer('Цього нагадування вже немає');
     const v = await listView(chatId);
     return edit(chatId, messageId, v.text, v.keyboard);
+  }
+
+  if (action === 'done') {
+    await removeReminder(r.id, chatId);
+    await edit(chatId, messageId, `✅ <s>${escapeHtml(r.text)}</s>\nВиконано`);
+    return answer('Готово 👍');
+  }
+
+  if (action === 'snz') {
+    const how = String(q.data).split(':')[2];
+    const due = how === 'tm' ? tomorrowAt(9) : Date.now() + Number(how) * 60e3;
+    if (!due || due <= Date.now()) return answer();
+    await updateReminder({ ...r, due });
+    await edit(chatId, messageId, `⏰ ${escapeHtml(r.text)}\n\n💤 Відкладено до <b>${fmt(due)}</b>`, itemButtons(r.id));
+    return answer(`Нагадаю ${fmt(due)}`);
   }
 
   if (action === 'open') {
