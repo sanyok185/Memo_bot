@@ -1,6 +1,6 @@
 // API для міні-застосунку в Telegram: список, додавання, зміна й видалення нагадувань.
 const {
-  verifyInitData, isAllowed, REPEATS, repeatLabel, wall, addReminder, getReminder, updateReminder, listReminders, removeReminder,
+  verifyInitData, isAllowed, REPEATS, repeatLabel, wall, addReminder, getReminder, updateReminder, listReminders, removeReminder, completeReminder, listDone, reopenReminder,
 } = require('./_reminders');
 
 const cleanText = (t) => String(t || '').trim().slice(0, 1000);
@@ -44,7 +44,14 @@ module.exports = async (req, res) => {
         await updateReminder({ ...rest, text, due, ...(due && repeat ? { repeat, rd } : {}) });
         break;
       }
-      case 'done':
+      case 'done': {
+        const r = await getReminder(Number(body.id));
+        if (r && r.chatId === chatId && !r.done) await completeReminder(r);
+        break;
+      }
+      case 'undo':
+        await reopenReminder(Number(body.id), chatId);
+        break;
       case 'delete': {
         await removeReminder(Number(body.id), chatId);
         break;
@@ -52,8 +59,12 @@ module.exports = async (req, res) => {
       default:
         return fail('Невідома дія.');
     }
-    const items = await listReminders(chatId);
-    return res.status(200).json({ ok: true, items: items.map((r) => ({ id: r.id, due: r.due || null, text: r.text, from: r.from || null, repeat: r.due && r.repeat ? r.repeat : null, repeatLabel: r.due ? repeatLabel(r) : '' })) });
+    const [items, done] = await Promise.all([listReminders(chatId), listDone(chatId)]);
+    return res.status(200).json({
+      ok: true,
+      items: items.map((r) => ({ id: r.id, due: r.due || null, text: r.text, from: r.from || null, repeat: r.due && r.repeat ? r.repeat : null, repeatLabel: r.due ? repeatLabel(r) : '' })),
+      done: done.map((r) => ({ id: r.id, text: r.text, from: r.from || null, done: r.done, timed: !!r.due })),
+    });
   } catch (e) {
     console.error(e);
     return fail('Щось пішло не так. Спробуй ще раз.', 500);

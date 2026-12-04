@@ -1,7 +1,7 @@
 // Сюди Telegram надсилає повідомлення й натискання кнопок бота-нагадувача (вебхук).
 const {
   parseFull: parse, repeatLabel, fmt, when, send, edit, tg, escapeHtml,
-  addReminder, getReminder, updateReminder, listReminders, listAll, removeReminder,
+  addReminder, getReminder, updateReminder, listReminders, listAll, removeReminder, completeReminder, listDone, reopenReminder,
   setPendingEdit, getPendingEdit, clearPendingEdit, isAllowed, isAdmin, redis, tomorrowAt, todayAt, fromAi, wall,
 } = require('./_reminders');
 const { aiParse } = require('./_ai');
@@ -80,8 +80,9 @@ function forwardName(msg) {
 const capital = (t) => t.trim().replace(/^\p{Ll}/u, (c) => c.toUpperCase()).slice(0, 1000);
 
 async function listView(chatId) {
-  const items = await listReminders(chatId);
-  if (!items.length) return { text: 'Поки нічого немає. Напиши, що й коли нагадати 🙂', keyboard: [] };
+  const [items, done] = await Promise.all([listReminders(chatId), listDone(chatId)]);
+  const doneBtn = done.length ? [[{ text: `✅ Виконані (${done.length})`, callback_data: 'donelist' }]] : [];
+  if (!items.length) return { text: 'Поки нічого немає. Напиши, що й коли нагадати 🙂', keyboard: doneBtn };
   const rems = items.filter((r) => r.due), tasks = items.filter((r) => !r.due);
   const parts = [];
   if (rems.length) parts.push(`⏰ Нагадування: ${rems.length}`);
@@ -91,6 +92,7 @@ async function listView(chatId) {
     keyboard: [
       ...rems.map((r) => [{ text: short(`${r.repeat ? '🔁 ' : ''}${when(r.due)} · ${r.text}`, 60), callback_data: `open:${r.id}` }]),
       ...tasks.map((r) => [{ text: short(`📝 ${r.text}`, 60), callback_data: `open:${r.id}` }]),
+      ...doneBtn,
     ],
   };
 }
@@ -264,6 +266,28 @@ async function handleCallback(q) {
     return answer();
   }
 
+  if (action === 'donelist') {
+    const done = await listDone(chatId, 20);
+    if (!done.length) {
+      const v = await listView(chatId);
+      await edit(chatId, messageId, v.text, v.keyboard);
+      return answer('Виконаних поки немає');
+    }
+    const lines = done.map((r) => `✅ <s>${escapeHtml(short(r.text, 80))}</s>${r.from ? ` · від ${escapeHtml(r.from)}` : ''}\n      <i>виконано ${when(r.done).replace(/ о .*/, '')}</i>`);
+    await edit(chatId, messageId, `<b>Виконані</b> (зберігаються 30 днів)\n\n${lines.join('\n')}\n\nНатисни, щоб повернути в список:`, [
+      ...done.map((r) => [{ text: short(`↩️ ${r.text}`, 60), callback_data: `undo:${r.id}` }]),
+      [{ text: '⬅️ До списку', callback_data: 'list' }],
+    ]);
+    return answer();
+  }
+
+  if (action === 'undo') {
+    const r = await reopenReminder(Number(rawId), chatId);
+    if (!r) return answer('Цього вже немає');
+    await edit(chatId, messageId, card(r, r.due ? '⏰' : '📝'), [...buttonsFor(r), [{ text: '📋 Мій список', callback_data: 'list' }]]);
+    return answer('Повернув у список ↩️');
+  }
+
   if (action === 'savetask') {
     const t = await redis('GET', `rem:pending:${chatId}`);
     if (!t) return answer('Не знайшов текст, напиши ще раз');
@@ -286,8 +310,11 @@ async function handleCallback(q) {
       await edit(chatId, messageId, `✅ <s>${escapeHtml(r.text)}</s>\nЗроблено 👍\n\n🔁 ${repeatLabel(r)} · наступне ${when(r.due)}`);
       return answer('Готово 👍');
     }
-    await removeReminder(r.id, chatId);
-    await edit(chatId, messageId, `✅ <s>${escapeHtml(r.text)}</s>\nЗроблено 👍`);
+    if (!r.done) await completeReminder(r);
+    await edit(chatId, messageId, `✅ <s>${escapeHtml(r.text)}</s>\nЗроблено 👍`, [[
+      { text: '↩️ Повернути', callback_data: `undo:${r.id}` },
+      { text: '📋 Мій список', callback_data: 'list' },
+    ]]);
     return answer('Готово 👍');
   }
 

@@ -94,6 +94,18 @@
   .task .open { flex: 1; display: flex; gap: 10px; min-width: 0; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
   .switch { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; cursor: pointer; }
   .switch input { width: 22px; height: 22px; accent-color: var(--accent); }
+  .tabs { display: flex; background: color-mix(in srgb, var(--hint) 16%, transparent); border-radius: 11px; padding: 3px; margin: 0 0 16px; }
+  .tabs button { flex: 1; border: 0; background: none; padding: 8px 6px; border-radius: 9px; font-size: 15px; font-weight: 600; cursor: pointer; color: var(--hint); }
+  .tabs button[aria-selected="true"] { background: var(--card); color: var(--text); box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+  .tabs .n { font-weight: 500; opacity: .7; margin-left: 4px; }
+  .donehead { display: flex; align-items: center; gap: 6px; width: 100%; margin: 6px 0 6px; padding: 4px; background: none; border: 0; cursor: pointer;
+    font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--section-head); }
+  .donehead .arr { transition: transform .2s; }
+  .donehead.open .arr { transform: rotate(90deg); }
+  .task.is-done .txt { color: var(--hint); text-decoration: line-through; }
+  .task.is-done .rep { display: inline-block; width: 100%; text-decoration: none; }
+  .check.done::after { content: "✓"; color: var(--accent-text); font-size: 15px; font-weight: 700; line-height: 20px; display: block; text-align: center; }
+  .hint { color: var(--hint); font-size: 13px; text-align: center; margin: 4px 0 16px; }
   .toast { position: fixed; left: 50%; top: 14px; transform: translate(-50%, -150%); background: rgba(30,30,30,.92); color: #fff;
     padding: 9px 16px; border-radius: 999px; font-size: 14px; transition: transform .25s; z-index: 10; white-space: nowrap; }
   .toast.show { transform: translate(-50%, 0); }
@@ -103,8 +115,11 @@
 <body>
   <header>
     <h1>Нагадай</h1>
-    <span class="count" id="count"></span>
   </header>
+  <nav class="tabs" role="tablist">
+    <button type="button" role="tab" data-tab="tasks">📝 Завдання<span class="n" id="n-tasks"></span></button>
+    <button type="button" role="tab" data-tab="rems">⏰ Нагадування<span class="n" id="n-rems"></span></button>
+  </nav>
   <main id="list"><div class="loading">Завантажую…</div></main>
   <button class="fab" id="add">＋ Додати</button>
 
@@ -145,6 +160,9 @@
 const tg = window.Telegram && Telegram.WebApp;
 const $ = (id) => document.getElementById(id);
 let items = [];
+let doneItems = [];
+let tab = localStorage.getItem('tab') || 'tasks';
+let showDone = false;
 let editing = null; // id нагадування, яке змінюємо, або null для нового
 
 if (tg) { tg.ready(); tg.expand(); }
@@ -161,6 +179,7 @@ async function api(action, data = {}) {
   const json = await r.json().catch(() => ({}));
   if (!json.ok) throw new Error(json.error || 'Немає звʼязку. Спробуй ще раз.');
   items = json.items;
+  doneItems = json.done || [];
   render();
 }
 
@@ -201,70 +220,116 @@ function section(title, box) {
   sec.append(h, box);
   $('list').appendChild(sec);
 }
+function fromLine(parent, parts) {
+  parts = parts.filter(Boolean);
+  if (!parts.length) return;
+  const r = document.createElement('span');
+  r.className = 'rep';
+  r.textContent = parts.join(' · ');
+  parent.appendChild(r);
+}
+function doneWhen(ms) {
+  const d = new Date(ms), y = new Date(); y.setDate(y.getDate() - 1);
+  if (dayKey(d) === dayKey(new Date())) return 'сьогодні';
+  if (dayKey(d) === dayKey(y)) return 'вчора';
+  return d.toLocaleDateString('uk-UA', { day: 'numeric', month: 'long' });
+}
+// Рядок із кружечком: активне завдання або виконане
+function taskRow(it, isDone) {
+  const row = document.createElement('div');
+  row.className = 'task' + (isDone ? ' is-done' : '');
+  row.innerHTML = '<button type="button" class="check"></button><button type="button" class="open"><span class="txt"></span>' + (isDone ? '' : '<span class="chev">›</span>') + '</button>';
+  const txt = row.querySelector('.txt');
+  txt.textContent = it.text;
+  fromLine(txt, [it.from && '👤 від ' + it.from, isDone && '✅ ' + doneWhen(it.done)]);
+  const chk = row.querySelector('.check');
+  chk.classList.toggle('done', isDone);
+  chk.setAttribute('aria-label', isDone ? 'Повернути' : 'Зроблено');
+  chk.onclick = async () => {
+    chk.classList.toggle('done');
+    haptic(isDone ? 'warning' : 'success');
+    try { await api(isDone ? 'undo' : 'done', { id: it.id }); toast(isDone ? 'Повернуто ↩️' : 'Зроблено ✅'); }
+    catch (err) { chk.classList.toggle('done'); toast(err.message); }
+  };
+  row.querySelector('.open').onclick = isDone ? chk.onclick : () => openEditor(it);
+  return row;
+}
+function setTab(t) {
+  tab = t;
+  localStorage.setItem('tab', t);
+  showDone = false;
+  render();
+  window.scrollTo(0, 0);
+}
+for (const b of document.querySelectorAll('.tabs button')) b.onclick = () => { tap(); setTab(b.dataset.tab); };
+
 function render() {
-  $('count').textContent = items.length ? `${items.length}` : '';
+  const tasks = items.filter((it) => !it.due), rems = items.filter((it) => it.due);
+  $('n-tasks').textContent = tasks.length || '';
+  $('n-rems').textContent = rems.length || '';
+  for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
+  $('add').textContent = tab === 'tasks' ? '＋ Нове завдання' : '＋ Нове нагадування';
   const list = $('list');
   list.innerHTML = '';
-  if (!items.length) {
-    list.innerHTML = '<div class="empty"><div class="big">🔔</div><b>Нічого немає</b>Додай справу кнопкою внизу або перешли повідомлення боту.</div>';
-    return;
-  }
-  const tasks = items.filter((it) => !it.due);
-  if (tasks.length) {
-    const box = document.createElement('div');
-    box.className = 'list';
-    for (const it of tasks) {
-      const row = document.createElement('div');
-      row.className = 'task';
-      row.innerHTML = '<button type="button" class="check" aria-label="Зроблено"></button><button type="button" class="open"><span class="txt"></span><span class="chev">›</span></button>';
-      row.querySelector('.txt').textContent = it.text;
-      if (it.from) {
-        const f = document.createElement('span');
-        f.className = 'rep';
-        f.textContent = '👤 від ' + it.from;
-        row.querySelector('.txt').appendChild(f);
-      }
-      const chk = row.querySelector('.check');
-      chk.onclick = async () => {
-        chk.classList.add('done');
-        haptic('success');
-        try { await api('done', { id: it.id }); toast('Зроблено ✅'); }
-        catch (err) { chk.classList.remove('done'); toast(err.message); }
-      };
-      row.querySelector('.open').onclick = () => openEditor(it);
-      box.appendChild(row);
+  const isTasks = tab === 'tasks';
+  const done = doneItems.filter((d) => !!d.timed !== isTasks);
+
+  if (isTasks) {
+    if (tasks.length) {
+      const box = document.createElement('div');
+      box.className = 'list';
+      for (const it of tasks) box.appendChild(taskRow(it, false));
+      list.appendChild(box);
+      box.style.marginBottom = '18px';
     }
-    section('📝 Завдання', box);
-  }
-  const groups = new Map();
-  for (const it of items) {
-    if (!it.due) continue;
-    const d = new Date(it.due);
-    const key = dayKey(d);
-    if (!groups.has(key)) groups.set(key, { title: dayTitle(d), items: [] });
-    groups.get(key).items.push(it);
-  }
-  for (const g of groups.values()) {
-    const box = document.createElement('div');
-    box.className = 'list';
-    for (const it of g.items) {
-      const b = document.createElement('button');
-      b.className = 'item';
-      b.type = 'button';
-      b.innerHTML = '<span class="time"></span><span class="txt"></span><span class="chev">›</span>';
-      b.querySelector('.time').textContent = hm(new Date(it.due));
-      b.querySelector('.txt').textContent = it.text;
-      const extra = [it.repeat && '🔁 ' + it.repeatLabel, it.from && '👤 від ' + it.from].filter(Boolean);
-      if (extra.length) {
-        const r = document.createElement('span');
-        r.className = 'rep';
-        r.textContent = extra.join(' · ');
-        b.querySelector('.txt').appendChild(r);
-      }
-      b.onclick = () => openEditor(it);
-      box.appendChild(b);
+  } else {
+    const groups = new Map();
+    for (const it of rems) {
+      const d = new Date(it.due);
+      const key = dayKey(d);
+      if (!groups.has(key)) groups.set(key, { title: dayTitle(d), items: [] });
+      groups.get(key).items.push(it);
     }
-    section(g.title, box);
+    for (const g of groups.values()) {
+      const box = document.createElement('div');
+      box.className = 'list';
+      for (const it of g.items) {
+        const b = document.createElement('button');
+        b.className = 'item';
+        b.type = 'button';
+        b.innerHTML = '<span class="time"></span><span class="txt"></span><span class="chev">›</span>';
+        b.querySelector('.time').textContent = hm(new Date(it.due));
+        b.querySelector('.txt').textContent = it.text;
+        fromLine(b.querySelector('.txt'), [it.repeat && '🔁 ' + it.repeatLabel, it.from && '👤 від ' + it.from]);
+        b.onclick = () => openEditor(it);
+        box.appendChild(b);
+      }
+      section(g.title, box);
+    }
+  }
+
+  const active = isTasks ? tasks.length : rems.length;
+  if (!active) {
+    list.insertAdjacentHTML('afterbegin', isTasks
+      ? '<div class="empty"><div class="big">📝</div><b>Завдань немає</b>Перешли боту повідомлення або додай кнопкою внизу.</div>'
+      : '<div class="empty"><div class="big">🔔</div><b>Нагадувань немає</b>Напиши боту, що й коли нагадати, або додай кнопкою внизу.</div>');
+  }
+
+  if (done.length) {
+    const head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'donehead' + (showDone ? ' open' : '');
+    head.innerHTML = '<span class="arr">›</span><span></span>';
+    head.lastChild.textContent = `Виконані · ${done.length}`;
+    head.onclick = () => { tap(); showDone = !showDone; render(); };
+    list.appendChild(head);
+    if (showDone) {
+      const box = document.createElement('div');
+      box.className = 'list';
+      for (const it of done) box.appendChild(taskRow(it, true));
+      list.appendChild(box);
+      list.insertAdjacentHTML('beforeend', '<p class="hint">Натисни кружечок, щоб повернути. Виконані зберігаються 30 днів.</p>');
+    }
   }
 }
 
@@ -325,7 +390,7 @@ function openEditor(it) {
   const isTask = it && !it.due;
   $('sheet-title').textContent = !it ? 'Нове' : isTask ? 'Змінити завдання' : 'Змінити нагадування';
   $('text').value = it ? it.text : '';
-  setTimed(!isTask);
+  setTimed(it ? !isTask : tab === 'rems');
   setWhen(it && it.due ? new Date(it.due) : (() => { const d = new Date(Date.now() + 3600000); d.setMinutes(0, 0, 0); return d; })());
   setRepeat(it ? it.repeat : null);
   $('delete').hidden = !it;
@@ -366,7 +431,8 @@ $('form').onsubmit = async (e) => {
     await api(editing ? 'update' : 'add', { id: editing, text, due, repeat: timed ? repeat : null });
     haptic('success');
     closeEditor();
-    toast(editing ? 'Збережено' : 'Додано');
+    const moved = (tab === 'tasks') === timed;
+    toast((editing ? 'Збережено' : 'Додано') + (moved ? (timed ? ' в нагадування ⏰' : ' в завдання 📝') : ''));
   } catch (err) {
     $('err').textContent = err.message;
     haptic('error');

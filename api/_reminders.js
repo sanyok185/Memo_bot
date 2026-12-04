@@ -94,6 +94,7 @@ function when(ms, nowMs = Date.now()) {
   if (days === 0) day = 'сьогодні';
   else if (days === 1) day = 'завтра';
   else if (days === 2) day = 'післязавтра';
+  else if (days === -1) day = 'вчора';
   else if (days > 2 && days < 7) day = WD_AT[new Date(Date.UTC(w.y, w.mo - 1, w.d)).getUTCDay()];
   else day = `${w.d} ${MONTHS_GEN[w.mo - 1]}${w.y !== n.y ? ` ${w.y}` : ''}`;
   return `${day} о ${time}`;
@@ -441,8 +442,41 @@ async function removeReminder(id, chatId) {
   const { chatId: owner } = JSON.parse(raw);
   await redis('ZREM', 'rem:due', id);
   await redis('SREM', `rem:chat:${owner}`, id);
+  await redis('ZREM', `rem:done:${owner}`, id);
   await redis('DEL', `rem:${id}`);
   return true;
+}
+
+// ---------- Виконані (зберігаються 30 днів) ----------
+const DONE_KEEP = 30 * 86400;
+
+async function completeReminder(r, nowMs = Date.now()) {
+  const { id, ...data } = r;
+  await redis('ZREM', 'rem:due', id);
+  await redis('SREM', `rem:chat:${data.chatId}`, id);
+  await redis('SET', `rem:${id}`, JSON.stringify({ ...data, done: nowMs }), 'EX', DONE_KEEP);
+  await redis('ZADD', `rem:done:${data.chatId}`, nowMs, id);
+  await redis('ZREMRANGEBYSCORE', `rem:done:${data.chatId}`, 0, nowMs - DONE_KEEP * 1000);
+}
+
+async function listDone(chatId, limit = 50) {
+  const ids = (await redis('ZREVRANGE', `rem:done:${chatId}`, 0, limit - 1)) || [];
+  if (!ids.length) return [];
+  const values = await redis('MGET', ...ids.map((id) => `rem:${id}`));
+  return ids
+    .map((id, i) => values[i] && { id: Number(id), ...JSON.parse(values[i]) })
+    .filter((r) => r && r.done);
+}
+
+// Повертає виконане назад у список. Якщо його час уже минув — стає завданням без часу.
+async function reopenReminder(id, chatId, nowMs = Date.now()) {
+  const r = await getReminder(id);
+  if (!r || r.chatId !== chatId) return null;
+  const { done, ...rest } = r;
+  if (rest.due && rest.due <= nowMs && !rest.repeat) rest.due = null;
+  await redis('ZREM', `rem:done:${chatId}`, id);
+  await updateReminder(rest);
+  return rest;
 }
 
 // Надсилає всі нагадування, час яких настав
@@ -500,4 +534,4 @@ function verifyInitData(initData, maxAgeSec = 7 * 86400) {
 const isAdmin = (chatId) => String(chatId) === String(process.env.ADMIN_CHAT_ID || '').trim();
 const isAllowed = (chatId) => !ALLOWED.length || ALLOWED.includes(String(chatId));
 
-module.exports = { when, redis, tomorrowAt, todayAt, parse, parseFull, fromAi, repeatLabel, REPEATS, wall, fmt, send, edit, tg, getReminder, updateReminder, setPendingEdit, getPendingEdit, clearPendingEdit, escapeHtml, addReminder, listReminders, listAll, removeReminder, fireDue, isAllowed, isAdmin, verifyInitData };
+module.exports = { when, redis, tomorrowAt, todayAt, parse, parseFull, fromAi, repeatLabel, REPEATS, wall, fmt, send, edit, tg, getReminder, updateReminder, setPendingEdit, getPendingEdit, clearPendingEdit, escapeHtml, addReminder, listReminders, listAll, removeReminder, completeReminder, listDone, reopenReminder, fireDue, isAllowed, isAdmin, verifyInitData };
