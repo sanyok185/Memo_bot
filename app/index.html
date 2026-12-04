@@ -19,6 +19,7 @@
     --line: color-mix(in srgb, var(--hint) 22%, transparent);
     --radius: 14px;
   }
+  [hidden] { display: none !important; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; background: var(--bg); color: var(--text);
     font: 16px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; }
@@ -69,7 +70,7 @@
   label.cap { display: block; margin: 0 0 6px 4px; font-size: 13px; font-weight: 600; text-transform: uppercase;
     letter-spacing: 0.04em; color: var(--section-head); }
   .field { background: var(--card); border-radius: var(--radius); margin-bottom: 16px; overflow: hidden; }
-  textarea { display: block; width: 100%; min-height: 84px; resize: none; border: 0; outline: 0; background: none; padding: 12px 14px; }
+  textarea { display: block; width: 100%; min-height: 60px; resize: none; border: 0; outline: 0; background: none; padding: 12px 14px; }
   .row { display: flex; }
   .row input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; padding: 12px 14px; font-variant-numeric: tabular-nums;
     min-height: 48px; color-scheme: light dark; }
@@ -113,6 +114,11 @@
   .sub li.on span:last-child { color: var(--hint); text-decoration: line-through; }
   .prog { color: var(--hint); font-weight: 500; font-size: 14px; margin-left: 6px; }
   .hint { color: var(--hint); font-size: 13px; text-align: center; margin: 4px 0 16px; }
+  #editor .shade, #editor .sheet { z-index: 20; }
+  .addlink { display: block; background: none; border: 0; padding: 2px 4px; margin: -6px 0 18px; color: var(--link); font-size: 15px; cursor: pointer; text-align: left; }
+  .dellink { display: block; margin: 14px auto 0; background: none; border: 0; color: var(--danger); font-size: 15px; padding: 8px; cursor: pointer; }
+  #custom .field { margin-bottom: 10px; }
+  .when:empty { display: none; }
   .toast { position: fixed; left: 50%; top: 14px; transform: translate(-50%, -150%); background: rgba(30,30,30,.92); color: #fff;
     padding: 9px 16px; border-radius: 999px; font-size: 14px; transition: transform .25s; z-index: 10; white-space: nowrap; }
   .toast.show { transform: translate(-50%, 0); }
@@ -132,33 +138,32 @@
     <form class="sheet" id="form" autocomplete="off">
       <div class="grip"></div>
       <div class="sheet-head">
-        <h3 id="sheet-title">Нове нагадування</h3>
+        <h3 id="sheet-title">Нове</h3>
         <button type="button" class="link" id="cancel">Скасувати</button>
       </div>
 
-      <label class="cap" for="text">Що зробити</label>
-      <div class="field"><textarea id="text" maxlength="1000" placeholder="Наприклад: купити банани"></textarea></div>
+      <div class="field"><textarea id="text" maxlength="1000" placeholder="Що треба зробити?"></textarea></div>
+      <div class="field" id="subbox" hidden><textarea id="sublist" maxlength="3000" placeholder="Пункти списку — кожен з нового рядка"></textarea></div>
+      <button type="button" class="addlink" id="addsub">＋ Список пунктів (покупки тощо)</button>
 
-      <label class="cap" for="sublist">Пункти списку <span style="text-transform:none;font-weight:400">— кожен з нового рядка, можна пусто</span></label>
-      <div class="field"><textarea id="sublist" maxlength="3000" placeholder="Яйця&#10;Сирок&#10;Пюре" style="min-height:64px"></textarea></div>
-
-      <label class="field switch" for="timed"><span>⏰ Нагадати в певний час</span><input type="checkbox" id="timed"></label>
-      <div id="timebox">
-      <label class="cap">Коли</label>
-      <div class="field row">
-        <input type="date" id="date">
-        <input type="time" id="time">
+      <label class="cap">Коли нагадати</label>
+      <div class="seg" id="whenopts"></div>
+      <div id="custom" hidden>
+        <div class="field row">
+          <input type="date" id="date">
+          <input type="time" id="time">
+        </div>
       </div>
       <div class="when" id="when"></div>
-      <div class="chips" id="chips"></div>
 
-      <label class="cap">Повторювати</label>
-      <div class="seg" id="repeat"></div>
+      <div id="repbox" hidden>
+        <button type="button" class="addlink" id="reptoggle"></button>
+        <div class="seg" id="repeat" hidden></div>
       </div>
 
       <div class="err" id="err"></div>
       <button type="submit" class="save" id="save">Зберегти</button>
-      <button type="button" class="delete" id="delete" hidden>Видалити</button>
+      <button type="button" class="dellink" id="delete" hidden>Видалити</button>
     </form>
   </div>
   <div class="toast" id="toast"></div>
@@ -366,67 +371,91 @@ function render() {
 }
 
 // ---------- Редактор ----------
+// Час: «Без часу» / «Сьогодні 18:00» (або «Через годину», якщо вже пізно) / «Завтра 9:00» / «Свій час»
+let mode = 'none';
+function quick() {
+  const t18 = new Date(); t18.setHours(18, 0, 0, 0);
+  const tm9 = new Date(); tm9.setDate(tm9.getDate() + 1); tm9.setHours(9, 0, 0, 0);
+  const h1 = new Date(Date.now() + 3600000); h1.setSeconds(0, 0);
+  return [
+    ['none', 'Без часу', null],
+    t18 > Date.now() + 10 * 60000 ? ['t18', 'Сьогодні 18:00', t18] : ['h1', 'Через годину', h1],
+    ['tm9', 'Завтра 9:00', tm9],
+    ['custom', 'Свій час…', null],
+  ];
+}
 function setWhen(d) {
   $('date').value = dayKey(d);
   $('time').value = hm(d);
   updateWhen();
 }
 function currentDue() {
+  if (mode === 'none') return null;
+  const q = quick().find((x) => x[0] === mode);
+  if (q && q[2]) return q[2].getTime();
   if (!$('date').value || !$('time').value) return NaN;
   return new Date(`${$('date').value}T${$('time').value}`).getTime();
 }
 function updateWhen() {
   const due = currentDue();
-  $('when').textContent = isNaN(due) ? '' : `${dayTitle(new Date(due))}, ${relative(due)}`;
+  $('when').textContent = due === null ? 'Буде у вкладці «Завдання», без сповіщення' : isNaN(due) ? '' : `🔔 ${dayTitle(new Date(due))} о ${hm(new Date(due))}, ${relative(due)}`;
   $('err').textContent = '';
 }
-
-const CHIPS = [
-  ['+10 хв', () => { const d = new Date(Date.now() + 10 * 60000); d.setSeconds(0); return d; }],
-  ['+1 год', () => { const d = new Date(Date.now() + 3600000); d.setSeconds(0); return d; }],
-  ['Сьогодні 18:00', () => { const d = new Date(); d.setHours(18, 0, 0, 0); return d; }],
-  ['Завтра 9:00', () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d; }],
-  ['Через тиждень', () => { const d = new Date(currentDue() || Date.now()); d.setDate(d.getDate() + 7); return d; }],
-];
-for (const [label, fn] of CHIPS) {
-  const c = document.createElement('button');
-  c.type = 'button'; c.className = 'chip'; c.textContent = label;
-  c.onclick = () => { tap(); setWhen(fn()); };
-  $('chips').appendChild(c);
+function setMode(m) {
+  mode = m;
+  const opts = $('whenopts');
+  opts.innerHTML = '';
+  for (const [v, label] of quick()) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = label;
+    b.setAttribute('aria-pressed', String(v === m));
+    b.onclick = () => {
+      tap();
+      if (v === 'custom' && mode !== 'custom') {
+        const cur = currentDue();
+        setWhen(new Date(cur && !isNaN(cur) ? cur : (() => { const d = new Date(Date.now() + 3600000); d.setMinutes(0, 0, 0); return d; })()));
+      }
+      setMode(v);
+    };
+    opts.appendChild(b);
+  }
+  $('custom').hidden = m !== 'custom';
+  $('repbox').hidden = m === 'none';
+  updateWhen();
 }
+
 const REPEATS = [[null, 'Ні'], ['daily', 'Щодня'], ['weekdays', 'По буднях'], ['weekly', 'Щотижня'], ['monthly', 'Щомісяця'], ['yearly', 'Щороку']];
 let repeat = null;
-function setRepeat(v) {
+function setRepeat(v, open) {
   repeat = v;
   for (const b of $('repeat').children) b.setAttribute('aria-pressed', String((b.dataset.v || null) === v));
+  if (open !== undefined) $('repeat').hidden = !open;
+  $('reptoggle').textContent = `🔁 Повторювати: ${REPEATS.find((x) => x[0] === v)[1].toLowerCase()}${$('repeat').hidden ? ' ›' : ''}`;
 }
 for (const [v, label] of REPEATS) {
   const b = document.createElement('button');
   b.type = 'button'; b.textContent = label; if (v) b.dataset.v = v;
-  b.onclick = () => { tap(); setRepeat(v); };
+  b.onclick = () => { tap(); setRepeat(v, true); };
   $('repeat').appendChild(b);
 }
+$('reptoggle').onclick = () => { tap(); setRepeat(repeat, $('repeat').hidden); };
 
 $('date').oninput = updateWhen;
 $('time').oninput = updateWhen;
-
-function setTimed(on) {
-  $('timed').checked = on;
-  $('timebox').hidden = !on;
-  $('err').textContent = '';
-}
-$('timed').onchange = () => { tap(); setTimed($('timed').checked); };
+$('addsub').onclick = () => { tap(); $('subbox').hidden = false; $('addsub').hidden = true; $('sublist').focus(); };
 
 function openEditor(it) {
   editing = it ? it.id : null;
-  const isTask = it && !it.due;
-  $('sheet-title').textContent = !it ? 'Нове' : isTask ? 'Змінити завдання' : 'Змінити нагадування';
+  $('sheet-title').textContent = !it ? (tab === 'tasks' ? 'Нове завдання' : 'Нове нагадування') : 'Змінити';
   $('text').value = it ? it.text : '';
-  $('sublist').value = it && it.list ? it.list.map((x) => x.t).join('\n') : '';
-  editingList = it && it.list ? it.list : [];
-  setTimed(it ? !isTask : tab === 'rems');
-  setWhen(it && it.due ? new Date(it.due) : (() => { const d = new Date(Date.now() + 3600000); d.setMinutes(0, 0, 0); return d; })());
-  setRepeat(it ? it.repeat : null);
+  const hasList = !!(it && it.list && it.list.length);
+  $('sublist').value = hasList ? it.list.map((x) => x.t).join('\n') : '';
+  $('subbox').hidden = !hasList;
+  $('addsub').hidden = hasList;
+  editingList = hasList ? it.list : [];
+  if (it && it.due) { setWhen(new Date(it.due)); setMode('custom'); }
+  else setMode(!it && tab === 'rems' ? 'tm9' : 'none');
+  setRepeat(it ? it.repeat || null : null, !!(it && it.repeat));
   $('delete').hidden = !it;
   $('err').textContent = '';
   document.body.style.overflow = 'hidden';
@@ -456,7 +485,7 @@ function toast(msg) {
 $('form').onsubmit = async (e) => {
   e.preventDefault();
   const text = $('text').value.trim();
-  const timed = $('timed').checked;
+  const timed = mode !== 'none';
   const list = $('sublist').value.split('\n').map((t) => t.trim()).filter(Boolean)
     .map((t) => ({ t, d: !!(editingList.find((x) => x.t === t) || {}).d }));
   const due = timed ? currentDue() : null;
