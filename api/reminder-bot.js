@@ -1,6 +1,6 @@
 // Сюди Telegram надсилає повідомлення й натискання кнопок бота-нагадувача (вебхук).
 const {
-  parseFull: parse, repeatLabel, fmt, send, edit, tg, escapeHtml,
+  parseFull: parse, repeatLabel, fmt, when, send, edit, tg, escapeHtml,
   addReminder, getReminder, updateReminder, listReminders, listAll, removeReminder,
   setPendingEdit, getPendingEdit, clearPendingEdit, isAllowed, isAdmin, redis, tomorrowAt, fromAi, wall,
 } = require('./_reminders');
@@ -38,14 +38,15 @@ const itemButtons = (id) => [[
 ]];
 
 const rep = (r) => (r.repeat ? `\n🔁 ${repeatLabel(r)}` : '');
-const card = (r) => `⏰ <b>${fmt(r.due)}</b>\n${escapeHtml(r.text)}${rep(r)}`;
+// Картка нагадування: жирний текст, нижче — коли і чи повторюється
+const card = (r, icon = '📌') => `${icon} <b>${escapeHtml(r.text)}</b>\n🕒 ${when(r.due)}${rep(r)}`;
 
 async function listView(chatId) {
   const items = await listReminders(chatId);
   if (!items.length) return { text: 'Нагадувань немає.', keyboard: [] };
   return {
     text: `Твої нагадування (${items.length}). Натисни, щоб змінити або видалити:`,
-    keyboard: items.map((r) => [{ text: short(`${r.repeat ? '🔁 ' : ''}${fmt(r.due)} · ${r.text}`, 60), callback_data: `open:${r.id}` }]),
+    keyboard: items.map((r) => [{ text: short(`${r.repeat ? '🔁 ' : ''}${when(r.due)} · ${r.text}`, 60), callback_data: `open:${r.id}` }]),
   };
 }
 
@@ -91,13 +92,13 @@ async function handleMessage(msg) {
     const items = await listAll();
     if (!items.length) return send(chatId, 'Нагадувань немає ні в кого.');
     const lines = items.map(
-      (r) => `№${r.id} · ${fmt(r.due)} · <b>${escapeHtml(r.who || r.chatId)}</b> — ${escapeHtml(r.text)}`
+      (r) => `<b>${escapeHtml(r.who || r.chatId)}</b> · ${when(r.due)}${r.repeat ? ' 🔁' : ''}\n${escapeHtml(r.text)}`
     );
     // Telegram приймає до 4096 символів в одному повідомленні
     let chunk = `Усі нагадування (${items.length}):`;
     for (const line of lines) {
       if (chunk.length + line.length > 3900) { await send(chatId, chunk); chunk = ''; }
-      chunk += (chunk ? '\n' : '') + line;
+      chunk += (chunk ? '\n\n' : '') + line;
     }
     return send(chatId, chunk);
   }
@@ -130,7 +131,7 @@ async function handleMessage(msg) {
       r.text = text.slice(0, 1000); // час не вказано — міняємо лише текст
     }
     await updateReminder(r);
-    return send(chatId, `✅ Змінив. Нагадаю ${fmt(r.due)}:\n${escapeHtml(r.text)}${rep(r)}`, itemButtons(r.id));
+    return send(chatId, `✏️ Змінено\n\n${card(r, '✅')}`, itemButtons(r.id));
   }
 
   const from = msg.from || {};
@@ -143,8 +144,7 @@ async function handleMessage(msg) {
     if (items.length) {
       for (const it of items) {
         const id = await addReminder(chatId, it.due, it.text, who, it.repeat, it.rd);
-        const first = it.repeat ? `✅ Перший раз ${fmt(it.due)}` : `✅ Нагадаю ${fmt(it.due)}`;
-        await send(chatId, `${first}:\n${escapeHtml(it.text)}${rep(it)}`, itemButtons(id));
+        await send(chatId, card(it, '✅'), itemButtons(id));
       }
       return;
     }
@@ -158,8 +158,7 @@ async function handleMessage(msg) {
   if (result.due <= now) return send(chatId, 'Цей час уже минув.');
 
   const id = await addReminder(chatId, result.due, result.text.slice(0, 1000), who, result.repeat, result.rd);
-  const first = result.repeat ? `✅ Перший раз ${fmt(result.due)}` : `✅ Нагадаю ${fmt(result.due)}`;
-  return send(chatId, `${first}:\n${escapeHtml(result.text)}${rep(result)}`, itemButtons(id));
+  return send(chatId, card(result, '✅'), itemButtons(id));
 }
 
 // ---------- Кнопки ----------
@@ -185,11 +184,11 @@ async function handleCallback(q) {
 
   if (action === 'done') {
     if (r.repeat) {
-      await edit(chatId, messageId, `✅ <s>${escapeHtml(r.text)}</s>\nВиконано\n\n🔁 ${repeatLabel(r)} · наступне ${fmt(r.due)}`);
+      await edit(chatId, messageId, `✅ <s>${escapeHtml(r.text)}</s>\nЗроблено 👍\n\n🔁 ${repeatLabel(r)} · наступне ${when(r.due)}`);
       return answer('Готово 👍');
     }
     await removeReminder(r.id, chatId);
-    await edit(chatId, messageId, `✅ <s>${escapeHtml(r.text)}</s>\nВиконано`);
+    await edit(chatId, messageId, `✅ <s>${escapeHtml(r.text)}</s>\nЗроблено 👍`);
     return answer('Готово 👍');
   }
 
@@ -200,12 +199,12 @@ async function handleCallback(q) {
     if (r.repeat) {
       // регулярне не зсуваємо: створюємо разове нагадування-копію
       const copyId = await addReminder(chatId, due, r.text, r.who);
-      await edit(chatId, messageId, `⏰ ${escapeHtml(r.text)}\n\n💤 Відкладено до <b>${fmt(due)}</b>\n🔁 Розклад не змінився`, itemButtons(copyId));
-      return answer(`Нагадаю ${fmt(due)}`);
+      await edit(chatId, messageId, `💤 <b>${escapeHtml(r.text)}</b>\nНагадаю ще раз ${when(due)}\n\n🔁 Розклад не змінився`, itemButtons(copyId));
+      return answer(`Нагадаю ${when(due)}`);
     }
     await updateReminder({ ...r, due });
-    await edit(chatId, messageId, `⏰ ${escapeHtml(r.text)}\n\n💤 Відкладено до <b>${fmt(due)}</b>`, itemButtons(r.id));
-    return answer(`Нагадаю ${fmt(due)}`);
+    await edit(chatId, messageId, `💤 <b>${escapeHtml(r.text)}</b>\nНагадаю ще раз ${when(due)}`, itemButtons(r.id));
+    return answer(`Нагадаю ${when(due)}`);
   }
 
   if (action === 'open') {
@@ -224,7 +223,7 @@ async function handleCallback(q) {
     await answer();
     return send(
       chatId,
-      `✏️ Змінюємо:\n${card(r)}\n\nНапиши новий варіант:\n• <i>завтра о 10</i> — лише час\n• <i>купити 2 банани</i> — лише текст\n• <i>о 18:00 купити хліб</i> — і час, і текст\n\n/cancel — скасувати`
+      `✏️ Змінюємо:\n\n${card(r)}\n\nНапиши новий варіант:\n• <i>завтра о 10</i> — лише час\n• <i>купити 2 банани</i> — лише текст\n• <i>о 18:00 купити хліб</i> — і час, і текст\n\n/cancel — скасувати`
     );
   }
 

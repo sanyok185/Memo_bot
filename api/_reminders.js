@@ -83,6 +83,22 @@ function fmt(ms) {
   return `${z(w.d)}.${z(w.mo)}.${w.y} ${z(w.h)}:${z(w.mi)}`;
 }
 
+// «сьогодні о 18:00», «завтра о 9:00», «у пʼятницю о 10:30», «12 грудня о 8:00»
+const MONTHS_GEN = ['січня', 'лютого', 'березня', 'квітня', 'травня', 'червня', 'липня', 'серпня', 'вересня', 'жовтня', 'листопада', 'грудня'];
+const WD_AT = ['у неділю', 'у понеділок', 'у вівторок', 'у середу', 'у четвер', 'у пʼятницю', 'у суботу'];
+function when(ms, nowMs = Date.now()) {
+  const w = wall(ms), n = wall(nowMs);
+  const time = `${w.h}:${String(w.mi).padStart(2, '0')}`;
+  const days = Math.round((Date.UTC(w.y, w.mo - 1, w.d) - Date.UTC(n.y, n.mo - 1, n.d)) / 86400e3);
+  let day;
+  if (days === 0) day = 'сьогодні';
+  else if (days === 1) day = 'завтра';
+  else if (days === 2) day = 'післязавтра';
+  else if (days > 2 && days < 7) day = WD_AT[new Date(Date.UTC(w.y, w.mo - 1, w.d)).getUTCDay()];
+  else day = `${w.d} ${MONTHS_GEN[w.mo - 1]}${w.y !== n.y ? ` ${w.y}` : ''}`;
+  return `${day} о ${time}`;
+}
+
 // ---------- Розбір «коли + що» ----------
 // Розуміє звичайні фрази: «сьогодні в 12:50 купити банан», «нагадай завтра о 9 подзвонити»,
 // «в п'ятницю о 18:00 спортзал», «25.12 о 10 привітати Олю», «через 30 хв духовка», «о 7 вечора вигуляти пса».
@@ -125,7 +141,8 @@ function cleanText(s) {
     .replace(/^(нагада\p{L}*|нагадування)[\s,:]*(мені\s+)?/iu, '')
     .replace(/^(?:(?:в|у|о|об|на|що|про|щоб)\s+)+/iu, '')
     .replace(/^[\s,.:;—–-]+|[\s,;—–-]+$/gu, '')
-    .trim();
+    .trim()
+    .replace(/^\p{Ll}/u, (c) => c.toUpperCase());
 }
 
 // Повертає { due, text }, { error } або null (час не знайдено)
@@ -434,9 +451,9 @@ async function fireDue(nowMs) {
       const next = nextDue(rem, nowMs);
       await redis('SET', `rem:${id}`, JSON.stringify({ ...JSON.parse(raw), due: next }));
       await redis('ZADD', 'rem:due', next, id);
-      note = `\n\n🔁 ${repeatLabel(rem)} · наступне ${fmt(next)}`;
+      note = `\n\n🔁 ${repeatLabel(rem)} · наступне ${when(next, nowMs)}`;
     }
-    const r = await send(chatId, `⏰ ${escapeHtml(text)}${note}`, firedButtons(id));
+    const r = await send(chatId, `⏰ <b>${escapeHtml(text)}</b>${note}`, firedButtons(id));
     if (rem.repeat) { sent++; continue; }
     if (!r.ok && r.error_code !== 403 && r.error_code !== 400) {
       // Тимчасова помилка Telegram: спробуємо наступної хвилини
@@ -473,4 +490,4 @@ function verifyInitData(initData, maxAgeSec = 7 * 86400) {
 const isAdmin = (chatId) => String(chatId) === String(process.env.ADMIN_CHAT_ID || '').trim();
 const isAllowed = (chatId) => !ALLOWED.length || ALLOWED.includes(String(chatId));
 
-module.exports = { redis, tomorrowAt, parse, parseFull, fromAi, repeatLabel, REPEATS, wall, fmt, send, edit, tg, getReminder, updateReminder, setPendingEdit, getPendingEdit, clearPendingEdit, escapeHtml, addReminder, listReminders, listAll, removeReminder, fireDue, isAllowed, isAdmin, verifyInitData };
+module.exports = { when, redis, tomorrowAt, parse, parseFull, fromAi, repeatLabel, REPEATS, wall, fmt, send, edit, tg, getReminder, updateReminder, setPendingEdit, getPendingEdit, clearPendingEdit, escapeHtml, addReminder, listReminders, listAll, removeReminder, fireDue, isAllowed, isAdmin, verifyInitData };
