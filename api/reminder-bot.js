@@ -4,7 +4,25 @@ const {
   addReminder, getReminder, updateReminder, listReminders, listAll, removeReminder, completeReminder, listDone, reopenReminder,
   setPendingEdit, getPendingEdit, clearPendingEdit, isAllowed, isAdmin, redis, tomorrowAt, todayAt, fromAi, wall,
 } = require('./_reminders');
-const { aiParse } = require('./_ai');
+const { aiParse, aiTranscribe } = require('./_ai');
+
+// Голосове / аудіо / кружечок → текст через Gemini
+async function voiceToText(msg) {
+  const media = msg.voice || msg.audio || msg.video_note;
+  if (!media) return null;
+  if ((media.duration || 0) > 300) return { error: 'Голосове задовге: до 5 хвилин, будь ласка.' };
+  if (!process.env.GEMINI_API_KEY) return { error: 'Голосові розумію лише з підключеним ШІ (GEMINI_API_KEY).' };
+  const f = await tg('getFile', { file_id: media.file_id });
+  if (!f.ok) return { error: 'Не вдалося завантажити голосове. Спробуй ще раз.' };
+  const r = await fetch(`https://api.telegram.org/file/bot${process.env.REMINDER_BOT_TOKEN}/${f.result.file_path}`);
+  if (!r.ok) return { error: 'Не вдалося завантажити голосове. Спробуй ще раз.' };
+  const base64 = Buffer.from(await r.arrayBuffer()).toString('base64');
+  const mime = msg.voice ? 'audio/ogg' : msg.video_note ? 'video/mp4' : media.mime_type || 'audio/mpeg';
+  const text = await aiTranscribe(base64, mime);
+  if (text === null) return { error: 'Не вдалося розпізнати голосове 😕 Напиши текстом або спробуй пізніше.' };
+  if (!text) return { error: 'Нічого не почув 🙉 Спробуй ще раз.' };
+  return { text };
+}
 
 const HELP = [
   'Пиши як зазвичай, я сам знайду час:',
@@ -25,6 +43,7 @@ const HELP = [
   '',
   '📝 Без часу (<i>треба купити молоко</i>) — запишу як завдання.',
   '📨 Можна пересилати повідомлення від інших — теж збережу як завдання.',
+  '🎙 Розумію й голосові (свої та переслані).',
   '',
   '/list — нагадування й завдання: натисни на будь-яке, щоб змінити чи видалити',
 ].join('\n');
@@ -110,13 +129,22 @@ async function offerTask(chatId, text, intro) {
 // ---------- Повідомлення ----------
 async function handleMessage(msg) {
   const chatId = msg.chat.id;
-  const text = (msg.text || msg.caption || '').trim();
-  if (!text) return;
+  let text = (msg.text || msg.caption || '').trim();
+  const isVoice = !text && !!(msg.voice || msg.audio || msg.video_note);
+  if (!text && !isVoice) return;
   const fwd = forwardName(msg);
 
   if (!isAllowed(chatId)) {
     if (text.startsWith('/start')) await send(chatId, `Цей бот приватний. Твій chat id: <code>${chatId}</code>`);
     return;
+  }
+
+  if (isVoice) {
+    tg('sendChatAction', { chat_id: chatId, action: 'typing' }).catch(() => {});
+    const v = await voiceToText(msg);
+    if (v.error) return send(chatId, v.error);
+    text = v.text;
+    await send(chatId, `🎙 <i>${escapeHtml(text)}</i>`);
   }
 
   // Кнопка біля поля вводу одразу відкриває застосунок (ставимо саме для цього чату, щоб Telegram оновив її одразу)
@@ -129,7 +157,7 @@ async function handleMessage(msg) {
   }
 
   const [cmd, arg] = text.split(/\s+/);
-  const command = !fwd && cmd.startsWith('/') ? cmd.split('@')[0].toLowerCase() : null;
+  const command = !fwd && !isVoice && cmd.startsWith('/') ? cmd.split('@')[0].toLowerCase() : null;
   if (command) await clearPendingEdit(chatId);
 
   if (command === '/start' || command === '/help') {

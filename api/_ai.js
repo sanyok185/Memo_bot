@@ -117,4 +117,43 @@ async function aiParse(message, nowWall, forwardedFrom = null) {
   }
 }
 
-module.exports = { aiParse };
+// Розшифровує голосове (base64) у текст. Повертає рядок, '' якщо мови немає, або null при помилці.
+async function aiTranscribe(base64, mimeType) {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) return null;
+  const model = process.env.GEMINI_MODEL || 'gemini-flash-lite-latest';
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 20000);
+  try {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST',
+      signal: ctrl.signal,
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({
+        contents: [{
+          role: 'user',
+          parts: [
+            { inlineData: { mimeType, data: base64 } },
+            { text: 'Розшифруй це голосове повідомлення дослівно, мовою оригіналу (зазвичай українська). Поверни лише текст, без лапок і коментарів. Якщо мови не чути — поверни порожній рядок.' },
+          ],
+        }],
+        generationConfig: { temperature: 0 },
+      }),
+    });
+    const data = await r.json().catch(() => null);
+    if (!r.ok || !data) {
+      console.error('Gemini audio error', r.status, data && data.error && data.error.message);
+      return null;
+    }
+    const c = data.candidates && data.candidates[0];
+    if (!c || !c.content) return '';
+    return (c.content.parts || []).map((p) => p.text || '').join('').trim().replace(/^["«]|["»]$/g, '').slice(0, 2000);
+  } catch (e) {
+    console.error('Gemini audio failed', e.name === 'AbortError' ? 'timeout' : e.message);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+module.exports = { aiParse, aiTranscribe };
