@@ -23,13 +23,22 @@ const SCHEMA = {
         required: ['text', 'datetime', 'repeat'],
       },
     },
+    tasks: {
+      type: 'ARRAY',
+      description: 'Справи без конкретного часу.',
+      items: {
+        type: 'OBJECT',
+        properties: { text: { type: 'STRING', description: 'Що зробити: коротко, у формі дії («Забрати посилку»).' } },
+        required: ['text'],
+      },
+    },
     clarify: {
       type: 'STRING',
       nullable: true,
       description: 'Коротке уточнювальне питання українською, якщо це схоже на нагадування, але незрозуміло що або коли.',
     },
   },
-  required: ['reminders'],
+  required: ['reminders', 'tasks'],
 };
 
 function instructions(nowWall) {
@@ -46,12 +55,16 @@ function instructions(nowWall) {
 - день тижня без «наступного» → найближчий такий день у майбутньому.
 Повтори: «щодня/щоранку/щовечора» → daily, «по буднях» → weekdays, «щопонеділка/кожної пʼятниці/щотижня» → weekly, «кожного 5 числа/щомісяця» → monthly (+ day_of_month), «щороку» → yearly, інакше none.
 Текст: коротко й зрозуміло, з великої літери, мовою користувача, без слів про дату/час і без «нагадай мені». Не вигадуй того, чого немає.
-Якщо це не нагадування (привітання, питання до бота тощо) — reminders = [] і clarify = null.
-Якщо схоже на нагадування, але неясно коли чи що — reminders = [] і clarify = коротке питання.`;
+Справи без часу («треба купити молоко», «забереш посилку?») клади в tasks, а не в reminders.
+Якщо повідомлення переслане від іншої людини — це прохання до користувача: перетвори його на дію від першої особи
+(«Забереш посилку в поштоматі?» → «Забрати посилку в поштоматі», «купи хліб і молоко» → «Купити хліб і молоко»).
+Якщо в ньому кілька різних справ — зроби кілька пунктів. Якщо є час — це reminders.
+Якщо це не справа (привітання, питання до бота, просто розмова) — reminders = [], tasks = [] і clarify = null.
+Якщо неясно, що саме треба зробити — clarify = коротке питання.`;
 }
 
-// Повертає { reminders: [{ text, local: {y,mo,d,h,mi}, repeat, day_of_month }], clarify } або null
-async function aiParse(message, nowWall) {
+// Повертає { reminders: [{ text, local: {y,mo,d,h,mi}, repeat, day_of_month }], tasks: [text], clarify } або null
+async function aiParse(message, nowWall, forwardedFrom = null) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) return null;
   const model = process.env.GEMINI_MODEL || 'gemini-flash-lite-latest';
@@ -65,7 +78,7 @@ async function aiParse(message, nowWall) {
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: instructions(nowWall) }] },
-        contents: [{ role: 'user', parts: [{ text: String(message).slice(0, 2000) }] }],
+        contents: [{ role: 'user', parts: [{ text: forwardedFrom ? `Переслане повідомлення від «${forwardedFrom}»:\n${String(message).slice(0, 2000)}` : String(message).slice(0, 2000) }] }],
         generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: SCHEMA },
       }),
     });
@@ -91,7 +104,11 @@ async function aiParse(message, nowWall) {
       })
       .filter(Boolean)
       .slice(0, 10);
-    return { reminders, clarify: out.clarify ? String(out.clarify).slice(0, 300) : null };
+    const tasks = (Array.isArray(out.tasks) ? out.tasks : [])
+      .map((t) => String((t && t.text) || '').trim().slice(0, 1000))
+      .filter(Boolean)
+      .slice(0, 10);
+    return { reminders, tasks, clarify: out.clarify ? String(out.clarify).slice(0, 300) : null };
   } catch (e) {
     console.error('Gemini failed', e.name === 'AbortError' ? 'timeout' : e.message);
     return null;

@@ -19,10 +19,10 @@ module.exports = async (req, res) => {
   if (!isAllowed(chatId)) return res.status(403).json({ ok: false, error: 'Цей бот приватний.' });
 
   const fail = (error, code = 400) => res.status(code).json({ ok: false, error });
-  const due = Number(body.due);
+  const due = body.due == null ? null : Number(body.due); // null — завдання без часу
   const text = cleanText(body.text);
   const repeat = REPEATS.includes(body.repeat) ? body.repeat : null;
-  const rd = repeat === 'monthly' || repeat === 'yearly' ? wall(due).d : null;
+  const rd = due && (repeat === 'monthly' || repeat === 'yearly') ? wall(due).d : null;
 
   try {
     switch (body.action) {
@@ -30,7 +30,7 @@ module.exports = async (req, res) => {
         break;
       case 'add': {
         if (!text) return fail('Напиши, про що нагадати.');
-        if (!due || due <= Date.now()) return fail('Вибери час у майбутньому.');
+        if (due !== null && (!due || due <= Date.now())) return fail('Вибери час у майбутньому.');
         const who = [user.first_name, user.last_name].filter(Boolean).join(' ') || (user.username ? '@' + user.username : String(chatId));
         await addReminder(chatId, due, text, who, repeat, rd);
         break;
@@ -39,11 +39,12 @@ module.exports = async (req, res) => {
         const r = await getReminder(body.id);
         if (!r || r.chatId !== chatId) return fail('Цього нагадування вже немає.', 404);
         if (!text) return fail('Напиши, про що нагадати.');
-        if (!due || due <= Date.now()) return fail('Вибери час у майбутньому.');
+        if (due !== null && (!due || due <= Date.now())) return fail('Вибери час у майбутньому.');
         const { repeat: _old, rd: _oldRd, ...rest } = r;
-        await updateReminder({ ...rest, text, due, ...(repeat ? { repeat, rd } : {}) });
+        await updateReminder({ ...rest, text, due, ...(due && repeat ? { repeat, rd } : {}) });
         break;
       }
+      case 'done':
       case 'delete': {
         await removeReminder(Number(body.id), chatId);
         break;
@@ -52,7 +53,7 @@ module.exports = async (req, res) => {
         return fail('Невідома дія.');
     }
     const items = await listReminders(chatId);
-    return res.status(200).json({ ok: true, items: items.map((r) => ({ id: r.id, due: r.due, text: r.text, repeat: r.repeat || null, repeatLabel: repeatLabel(r) })) });
+    return res.status(200).json({ ok: true, items: items.map((r) => ({ id: r.id, due: r.due || null, text: r.text, from: r.from || null, repeat: r.due && r.repeat ? r.repeat : null, repeatLabel: r.due ? repeatLabel(r) : '' })) });
   } catch (e) {
     console.error(e);
     return fail('Щось пішло не так. Спробуй ще раз.', 500);

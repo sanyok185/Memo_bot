@@ -86,6 +86,14 @@
     color: var(--danger); font-size: 16px; cursor: pointer; }
   .err { color: var(--danger); font-size: 14px; margin: -6px 4px 12px; min-height: 0; }
 
+  .check { flex: 0 0 24px; width: 24px; height: 24px; margin: 0 10px 0 0; border-radius: 50%; border: 2px solid var(--hint);
+    background: none; cursor: pointer; padding: 0; opacity: .7; }
+  .check.done { background: var(--accent); border-color: var(--accent); opacity: 1; }
+  .task { display: flex; align-items: flex-start; padding: 12px 14px; position: relative; }
+  .task + .task::before { content: ""; position: absolute; top: 0; left: 48px; right: 0; height: 1px; background: var(--line); }
+  .task .open { flex: 1; display: flex; gap: 10px; min-width: 0; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+  .switch { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; cursor: pointer; }
+  .switch input { width: 22px; height: 22px; accent-color: var(--accent); }
   .toast { position: fixed; left: 50%; top: 14px; transform: translate(-50%, -150%); background: rgba(30,30,30,.92); color: #fff;
     padding: 9px 16px; border-radius: 999px; font-size: 14px; transition: transform .25s; z-index: 10; white-space: nowrap; }
   .toast.show { transform: translate(-50%, 0); }
@@ -94,11 +102,11 @@
 </head>
 <body>
   <header>
-    <h1>Нагадування</h1>
+    <h1>Нагадай</h1>
     <span class="count" id="count"></span>
   </header>
   <main id="list"><div class="loading">Завантажую…</div></main>
-  <button class="fab" id="add">＋ Нове нагадування</button>
+  <button class="fab" id="add">＋ Додати</button>
 
   <div id="editor">
     <div class="shade" id="shade"></div>
@@ -109,23 +117,26 @@
         <button type="button" class="link" id="cancel">Скасувати</button>
       </div>
 
-      <label class="cap" for="text">Про що нагадати</label>
+      <label class="cap" for="text">Що зробити</label>
       <div class="field"><textarea id="text" maxlength="1000" placeholder="Наприклад: купити банани"></textarea></div>
 
+      <label class="field switch" for="timed"><span>⏰ Нагадати в певний час</span><input type="checkbox" id="timed"></label>
+      <div id="timebox">
       <label class="cap">Коли</label>
       <div class="field row">
-        <input type="date" id="date" required>
-        <input type="time" id="time" required>
+        <input type="date" id="date">
+        <input type="time" id="time">
       </div>
       <div class="when" id="when"></div>
       <div class="chips" id="chips"></div>
 
       <label class="cap">Повторювати</label>
       <div class="seg" id="repeat"></div>
+      </div>
 
       <div class="err" id="err"></div>
       <button type="submit" class="save" id="save">Зберегти</button>
-      <button type="button" class="delete" id="delete" hidden>Видалити нагадування</button>
+      <button type="button" class="delete" id="delete" hidden>Видалити</button>
     </form>
   </div>
   <div class="toast" id="toast"></div>
@@ -182,26 +193,58 @@ function relative(ms) {
 }
 
 // ---------- Список ----------
+function section(title, box) {
+  const sec = document.createElement('section');
+  sec.className = 'group';
+  const h = document.createElement('h2');
+  h.textContent = title;
+  sec.append(h, box);
+  $('list').appendChild(sec);
+}
 function render() {
   $('count').textContent = items.length ? `${items.length}` : '';
   const list = $('list');
   list.innerHTML = '';
   if (!items.length) {
-    list.innerHTML = '<div class="empty"><div class="big">🔔</div><b>Нагадувань немає</b>Натисни кнопку внизу, щоб додати перше.</div>';
+    list.innerHTML = '<div class="empty"><div class="big">🔔</div><b>Нічого немає</b>Додай справу кнопкою внизу або перешли повідомлення боту.</div>';
     return;
+  }
+  const tasks = items.filter((it) => !it.due);
+  if (tasks.length) {
+    const box = document.createElement('div');
+    box.className = 'list';
+    for (const it of tasks) {
+      const row = document.createElement('div');
+      row.className = 'task';
+      row.innerHTML = '<button type="button" class="check" aria-label="Зроблено"></button><button type="button" class="open"><span class="txt"></span><span class="chev">›</span></button>';
+      row.querySelector('.txt').textContent = it.text;
+      if (it.from) {
+        const f = document.createElement('span');
+        f.className = 'rep';
+        f.textContent = '👤 від ' + it.from;
+        row.querySelector('.txt').appendChild(f);
+      }
+      const chk = row.querySelector('.check');
+      chk.onclick = async () => {
+        chk.classList.add('done');
+        haptic('success');
+        try { await api('done', { id: it.id }); toast('Зроблено ✅'); }
+        catch (err) { chk.classList.remove('done'); toast(err.message); }
+      };
+      row.querySelector('.open').onclick = () => openEditor(it);
+      box.appendChild(row);
+    }
+    section('📝 Завдання', box);
   }
   const groups = new Map();
   for (const it of items) {
+    if (!it.due) continue;
     const d = new Date(it.due);
     const key = dayKey(d);
     if (!groups.has(key)) groups.set(key, { title: dayTitle(d), items: [] });
     groups.get(key).items.push(it);
   }
   for (const g of groups.values()) {
-    const sec = document.createElement('section');
-    sec.className = 'group';
-    const h = document.createElement('h2');
-    h.textContent = g.title;
     const box = document.createElement('div');
     box.className = 'list';
     for (const it of g.items) {
@@ -211,17 +254,17 @@ function render() {
       b.innerHTML = '<span class="time"></span><span class="txt"></span><span class="chev">›</span>';
       b.querySelector('.time').textContent = hm(new Date(it.due));
       b.querySelector('.txt').textContent = it.text;
-      if (it.repeat) {
+      const extra = [it.repeat && '🔁 ' + it.repeatLabel, it.from && '👤 від ' + it.from].filter(Boolean);
+      if (extra.length) {
         const r = document.createElement('span');
         r.className = 'rep';
-        r.textContent = '🔁 ' + it.repeatLabel;
+        r.textContent = extra.join(' · ');
         b.querySelector('.txt').appendChild(r);
       }
       b.onclick = () => openEditor(it);
       box.appendChild(b);
     }
-    sec.append(h, box);
-    list.appendChild(sec);
+    section(g.title, box);
   }
 }
 
@@ -270,11 +313,20 @@ for (const [v, label] of REPEATS) {
 $('date').oninput = updateWhen;
 $('time').oninput = updateWhen;
 
+function setTimed(on) {
+  $('timed').checked = on;
+  $('timebox').hidden = !on;
+  $('err').textContent = '';
+}
+$('timed').onchange = () => { tap(); setTimed($('timed').checked); };
+
 function openEditor(it) {
   editing = it ? it.id : null;
-  $('sheet-title').textContent = it ? 'Змінити нагадування' : 'Нове нагадування';
+  const isTask = it && !it.due;
+  $('sheet-title').textContent = !it ? 'Нове' : isTask ? 'Змінити завдання' : 'Змінити нагадування';
   $('text').value = it ? it.text : '';
-  setWhen(it ? new Date(it.due) : (() => { const d = new Date(Date.now() + 3600000); d.setMinutes(0, 0, 0); return d; })());
+  setTimed(!isTask);
+  setWhen(it && it.due ? new Date(it.due) : (() => { const d = new Date(Date.now() + 3600000); d.setMinutes(0, 0, 0); return d; })());
   setRepeat(it ? it.repeat : null);
   $('delete').hidden = !it;
   $('err').textContent = '';
@@ -305,12 +357,13 @@ function toast(msg) {
 $('form').onsubmit = async (e) => {
   e.preventDefault();
   const text = $('text').value.trim();
-  const due = currentDue();
-  if (!text) { $('err').textContent = 'Напиши, про що нагадати.'; haptic('error'); return; }
-  if (isNaN(due) || due <= Date.now()) { $('err').textContent = 'Вибери час у майбутньому.'; haptic('error'); return; }
+  const timed = $('timed').checked;
+  const due = timed ? currentDue() : null;
+  if (!text) { $('err').textContent = 'Напиши, що треба зробити.'; haptic('error'); return; }
+  if (timed && (isNaN(due) || due <= Date.now())) { $('err').textContent = 'Вибери час у майбутньому.'; haptic('error'); return; }
   $('save').disabled = true;
   try {
-    await api(editing ? 'update' : 'add', { id: editing, text, due, repeat });
+    await api(editing ? 'update' : 'add', { id: editing, text, due, repeat: timed ? repeat : null });
     haptic('success');
     closeEditor();
     toast(editing ? 'Збережено' : 'Додано');
@@ -323,7 +376,7 @@ $('form').onsubmit = async (e) => {
 };
 
 function confirmDelete() {
-  return new Promise((ok) => (tg && tg.showConfirm ? tg.showConfirm('Видалити це нагадування?', ok) : ok(confirm('Видалити це нагадування?'))));
+  return new Promise((ok) => (tg && tg.showConfirm ? tg.showConfirm('Видалити?', ok) : ok(confirm('Видалити?'))));
 }
 $('delete').onclick = async () => {
   if (!(await confirmDelete())) return;

@@ -363,11 +363,13 @@ function fromAi(item, nowMs) {
 // rem:due  — відсортований набір: id → час спрацювання
 // rem:<id> — JSON нагадування
 // rem:chat:<chatId> — набір id нагадувань цього чату
-async function addReminder(chatId, due, text, who, repeat = null, rd = null) {
+// due = null — завдання без часу (у списку, але не надсилається)
+async function addReminder(chatId, due, text, who, repeat = null, rd = null, extra = {}) {
   const id = await redis('INCR', 'rem:seq');
-  await redis('SET', `rem:${id}`, JSON.stringify({ chatId, due, text, who, ...(repeat ? { repeat, rd } : {}) }));
+  const data = { chatId, due: due || null, text, who, ...(due && repeat ? { repeat, rd } : {}), ...extra };
+  await redis('SET', `rem:${id}`, JSON.stringify(data));
   await redis('SADD', `rem:chat:${chatId}`, id);
-  await redis('ZADD', 'rem:due', due, id);
+  if (due) await redis('ZADD', 'rem:due', due, id);
   return id;
 }
 
@@ -378,7 +380,7 @@ async function listReminders(chatId) {
   return ids
     .map((id, i) => values[i] && { id: Number(id), ...JSON.parse(values[i]) })
     .filter(Boolean)
-    .sort((a, b) => a.due - b.due);
+    .sort((a, b) => (a.due || Infinity) - (b.due || Infinity) || a.id - b.id);
 }
 
 async function getReminder(id) {
@@ -390,7 +392,8 @@ async function updateReminder(r) {
   const { id, ...data } = r;
   await redis('SET', `rem:${id}`, JSON.stringify(data)); // SET без EX знімає термін зберігання
   await redis('SADD', `rem:chat:${data.chatId}`, id);
-  await redis('ZADD', 'rem:due', data.due, id);
+  if (data.due) await redis('ZADD', 'rem:due', data.due, id);
+  else await redis('ZREM', 'rem:due', id);
 }
 
 // Час «завтра о h:00» у часовому поясі бота
@@ -398,6 +401,13 @@ function tomorrowAt(h, nowMs = Date.now()) {
   const w = wall(nowMs);
   const t = new Date(Date.UTC(w.y, w.mo - 1, w.d + 1));
   return fromWall(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate(), h, 0);
+}
+
+// Час «сьогодні о h:00» (якщо вже минув — завтра)
+function todayAt(h, nowMs = Date.now()) {
+  const w = wall(nowMs);
+  const t = fromWall(w.y, w.mo, w.d, h, 0);
+  return t > nowMs ? t : tomorrowAt(h, nowMs);
 }
 
 const firedButtons = (id) => [
@@ -490,4 +500,4 @@ function verifyInitData(initData, maxAgeSec = 7 * 86400) {
 const isAdmin = (chatId) => String(chatId) === String(process.env.ADMIN_CHAT_ID || '').trim();
 const isAllowed = (chatId) => !ALLOWED.length || ALLOWED.includes(String(chatId));
 
-module.exports = { when, redis, tomorrowAt, parse, parseFull, fromAi, repeatLabel, REPEATS, wall, fmt, send, edit, tg, getReminder, updateReminder, setPendingEdit, getPendingEdit, clearPendingEdit, escapeHtml, addReminder, listReminders, listAll, removeReminder, fireDue, isAllowed, isAdmin, verifyInitData };
+module.exports = { when, redis, tomorrowAt, todayAt, parse, parseFull, fromAi, repeatLabel, REPEATS, wall, fmt, send, edit, tg, getReminder, updateReminder, setPendingEdit, getPendingEdit, clearPendingEdit, escapeHtml, addReminder, listReminders, listAll, removeReminder, fireDue, isAllowed, isAdmin, verifyInitData };

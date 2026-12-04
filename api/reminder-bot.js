@@ -2,7 +2,7 @@
 const {
   parseFull: parse, repeatLabel, fmt, when, send, edit, tg, escapeHtml,
   addReminder, getReminder, updateReminder, listReminders, listAll, removeReminder,
-  setPendingEdit, getPendingEdit, clearPendingEdit, isAllowed, isAdmin, redis, tomorrowAt, fromAi, wall,
+  setPendingEdit, getPendingEdit, clearPendingEdit, isAllowed, isAdmin, redis, tomorrowAt, todayAt, fromAi, wall,
 } = require('./_reminders');
 const { aiParse } = require('./_ai');
 
@@ -23,7 +23,10 @@ const HELP = [
   '',
   'Якщо вкажеш лише день, нагадаю о 9:00.',
   '',
-  '/list — твої нагадування: натисни на будь-яке, щоб змінити чи видалити',
+  '📝 Без часу (<i>треба купити молоко</i>) — запишу як завдання.',
+  '📨 Можна пересилати повідомлення від інших — теж збережу як завдання.',
+  '',
+  '/list — нагадування й завдання: натисни на будь-яке, щоб змінити чи видалити',
 ].join('\n');
 
 let appUrl = '';
@@ -37,24 +40,77 @@ const itemButtons = (id) => [[
   { text: '🗑 Видалити', callback_data: `del:${id}` },
 ]];
 
+// Завдання без часу: відмітити, призначити час, видалити
+const taskButtons = (id) => [
+  [{ text: '✅ Зроблено', callback_data: `done:${id}` }, { text: '⏰ Нагадати', callback_data: `when:${id}` }],
+  [{ text: '✏️ Змінити', callback_data: `edit:${id}` }, { text: '🗑 Видалити', callback_data: `del:${id}` }],
+];
+const whenButtons = (id) => [
+  [{ text: 'Сьогодні 18:00', callback_data: `snz:${id}:t18` }, { text: 'Завтра 9:00', callback_data: `snz:${id}:tm` }],
+  [{ text: 'Через годину', callback_data: `snz:${id}:60` }, { text: '✏️ Свій час', callback_data: `edit:${id}` }],
+  [{ text: '⬅️ Назад', callback_data: `open:${id}` }],
+];
+const buttonsFor = (r, id = r.id) => (r.due ? itemButtons(id) : taskButtons(id));
+
 const rep = (r) => (r.repeat ? `\n🔁 ${repeatLabel(r)}` : '');
-// Картка нагадування: жирний текст, нижче — коли і чи повторюється
-const card = (r, icon = '📌') => `${icon} <b>${escapeHtml(r.text)}</b>\n🕒 ${when(r.due)}${rep(r)}`;
+const fromLine = (r) => (r.from ? `\n👤 від ${escapeHtml(r.from)}` : '');
+// Картка: жирний текст, нижче — коли, чи повторюється і від кого
+const card = (r, icon = '📌') =>
+  r.due
+    ? `${icon} <b>${escapeHtml(r.text)}</b>\n🕒 ${when(r.due)}${rep(r)}${fromLine(r)}`
+    : `📝 <b>${escapeHtml(r.text)}</b>${fromLine(r)}`;
+
+// Хто переслав повідомлення (або null, якщо не переслане)
+function forwardName(msg) {
+  const o = msg.forward_origin;
+  const name = (u) => [u.first_name, u.last_name].filter(Boolean).join(' ') || (u.username ? '@' + u.username : '');
+  if (o) {
+    if (o.sender_user) return name(o.sender_user);
+    if (o.sender_user_name) return o.sender_user_name;
+    if (o.sender_chat) return o.sender_chat.title;
+    if (o.chat) return o.chat.title;
+    return 'переслане';
+  }
+  if (msg.forward_from) return name(msg.forward_from);
+  if (msg.forward_sender_name) return msg.forward_sender_name;
+  if (msg.forward_from_chat) return msg.forward_from_chat.title;
+  return null;
+}
+
+const capital = (t) => t.trim().replace(/^\p{Ll}/u, (c) => c.toUpperCase()).slice(0, 1000);
 
 async function listView(chatId) {
   const items = await listReminders(chatId);
-  if (!items.length) return { text: 'Нагадувань немає.', keyboard: [] };
+  if (!items.length) return { text: 'Поки нічого немає. Напиши, що й коли нагадати 🙂', keyboard: [] };
+  const rems = items.filter((r) => r.due), tasks = items.filter((r) => !r.due);
+  const parts = [];
+  if (rems.length) parts.push(`⏰ Нагадування: ${rems.length}`);
+  if (tasks.length) parts.push(`📝 Завдання: ${tasks.length}`);
   return {
-    text: `Твої нагадування (${items.length}). Натисни, щоб змінити або видалити:`,
-    keyboard: items.map((r) => [{ text: short(`${r.repeat ? '🔁 ' : ''}${when(r.due)} · ${r.text}`, 60), callback_data: `open:${r.id}` }]),
+    text: `${parts.join(' · ')}\nНатисни, щоб змінити, відмітити чи видалити:`,
+    keyboard: [
+      ...rems.map((r) => [{ text: short(`${r.repeat ? '🔁 ' : ''}${when(r.due)} · ${r.text}`, 60), callback_data: `open:${r.id}` }]),
+      ...tasks.map((r) => [{ text: short(`📝 ${r.text}`, 60), callback_data: `open:${r.id}` }]),
+    ],
   };
+}
+
+// Не знайшли час — пропонуємо записати як завдання без часу
+async function offerTask(chatId, text, intro) {
+  await redis('SET', `rem:pending:${chatId}`, capital(text), 'EX', 900);
+  return send(
+    chatId,
+    `${intro}\n\nМожу записати це як завдання без часу, або напиши ще раз із часом, наприклад: <i>завтра о 10 …</i>\n\n/help — приклади`,
+    [[{ text: '📝 Записати як завдання', callback_data: 'savetask:0' }]]
+  );
 }
 
 // ---------- Повідомлення ----------
 async function handleMessage(msg) {
   const chatId = msg.chat.id;
-  const text = (msg.text || '').trim();
+  const text = (msg.text || msg.caption || '').trim();
   if (!text) return;
+  const fwd = forwardName(msg);
 
   if (!isAllowed(chatId)) {
     if (text.startsWith('/start')) await send(chatId, `Цей бот приватний. Твій chat id: <code>${chatId}</code>`);
@@ -71,7 +127,7 @@ async function handleMessage(msg) {
   }
 
   const [cmd, arg] = text.split(/\s+/);
-  const command = cmd.startsWith('/') ? cmd.split('@')[0].toLowerCase() : null;
+  const command = !fwd && cmd.startsWith('/') ? cmd.split('@')[0].toLowerCase() : null;
   if (command) await clearPendingEdit(chatId);
 
   if (command === '/start' || command === '/help') {
@@ -115,6 +171,35 @@ async function handleMessage(msg) {
   const now = Date.now();
   const result = parse(text, now);
 
+  const from = msg.from || {};
+  const who = [from.first_name, from.last_name].filter(Boolean).join(' ') || (from.username ? '@' + from.username : String(chatId));
+
+  // Переслане повідомлення (наприклад, від дружини) → завдання або нагадування «від неї»
+  if (fwd) {
+    await clearPendingEdit(chatId);
+    const extra = { from: fwd };
+    const ai = await aiParse(text, wall(now), fwd);
+    let created = 0;
+    if (ai) {
+      for (const it of ai.reminders.map((x) => fromAi(x, now)).filter(Boolean)) {
+        const id = await addReminder(chatId, it.due, it.text, who, it.repeat, it.rd, extra);
+        await send(chatId, card({ ...it, ...extra }, '✅'), itemButtons(id)); created++;
+      }
+      for (const t of ai.tasks) {
+        const id = await addReminder(chatId, null, t, who, null, null, extra);
+        await send(chatId, card({ text: t, due: null, ...extra }), taskButtons(id)); created++;
+      }
+    }
+    if (created) return;
+    if (result && !result.error && result.text && result.due > now) {
+      const id = await addReminder(chatId, result.due, result.text, who, result.repeat, result.rd, extra);
+      return send(chatId, card({ ...result, ...extra }, '✅'), itemButtons(id));
+    }
+    const t = capital(text);
+    const id = await addReminder(chatId, null, t, who, null, null, extra);
+    return send(chatId, card({ text: t, due: null, ...extra }), taskButtons(id));
+  }
+
   // Чекаємо на зміну після кнопки «Змінити»
   const editId = await getPendingEdit(chatId);
   if (editId) {
@@ -131,11 +216,8 @@ async function handleMessage(msg) {
       r.text = text.slice(0, 1000); // час не вказано — міняємо лише текст
     }
     await updateReminder(r);
-    return send(chatId, `✏️ Змінено\n\n${card(r, '✅')}`, itemButtons(r.id));
+    return send(chatId, `✏️ Змінено\n\n${card(r, '✅')}`, buttonsFor(r));
   }
-
-  const from = msg.from || {};
-  const who = [from.first_name, from.last_name].filter(Boolean).join(' ') || (from.username ? '@' + from.username : String(chatId));
 
   // Спершу пробуємо ШІ (якщо підключено), він краще розуміє вільний текст
   const ai = await aiParse(text, wall(now));
@@ -146,13 +228,20 @@ async function handleMessage(msg) {
         const id = await addReminder(chatId, it.due, it.text, who, it.repeat, it.rd);
         await send(chatId, card(it, '✅'), itemButtons(id));
       }
+    }
+    if (ai.tasks.length && !items.length && !ai.reminders.length) {
+      for (const t of ai.tasks) {
+        const id = await addReminder(chatId, null, t, who);
+        await send(chatId, card({ text: t, due: null }), taskButtons(id));
+      }
       return;
     }
+    if (items.length) return;
     if (ai.reminders.length) return send(chatId, 'Цей час уже минув. Напиши, коли нагадати, наприклад: <i>завтра о 10 …</i>');
-    if (ai.clarify && !result) return send(chatId, `🤔 ${escapeHtml(ai.clarify)}\n\nНапиши ще раз разом із часом, наприклад: <i>завтра о 10 …</i>`);
+    if (ai.clarify && !result) return offerTask(chatId, text, `🤔 ${escapeHtml(ai.clarify)}`);
   }
 
-  if (!result) return send(chatId, `Не зрозумів, коли нагадати 🤔\n\n${HELP}`);
+  if (!result) return offerTask(chatId, text, 'Не зрозумів, коли нагадати 🤔');
   if (result.error) return send(chatId, 'Такої дати чи часу не існує. Перевір, будь ласка.');
   if (!result.text) return send(chatId, 'А про що нагадати? Допиши текст після часу.');
   if (result.due <= now) return send(chatId, 'Цей час уже минув.');
@@ -175,6 +264,16 @@ async function handleCallback(q) {
     return answer();
   }
 
+  if (action === 'savetask') {
+    const t = await redis('GET', `rem:pending:${chatId}`);
+    if (!t) return answer('Не знайшов текст, напиши ще раз');
+    await redis('DEL', `rem:pending:${chatId}`);
+    const from = q.from || {};
+    const id = await addReminder(chatId, null, t, from.first_name || String(chatId));
+    await edit(chatId, messageId, card({ text: t, due: null }), taskButtons(id));
+    return answer('Записав 📝');
+  }
+
   const r = await getReminder(rawId);
   if (!r || r.chatId !== chatId) {
     await answer('Цього нагадування вже немає');
@@ -192,9 +291,21 @@ async function handleCallback(q) {
     return answer('Готово 👍');
   }
 
+  if (action === 'when') {
+    await edit(chatId, messageId, `${card(r)}\n\nКоли нагадати?`, whenButtons(r.id));
+    return answer();
+  }
+
   if (action === 'snz') {
     const how = String(q.data).split(':')[2];
-    const due = how === 'tm' ? tomorrowAt(9) : Date.now() + Number(how) * 60e3;
+    const due = how === 'tm' ? tomorrowAt(9) : how === 't18' ? todayAt(18) : Date.now() + Number(how) * 60e3;
+    if (!r.due) {
+      // завдання без часу отримує час і стає нагадуванням
+      const upd = { ...r, due };
+      await updateReminder(upd);
+      await edit(chatId, messageId, card(upd, '⏰'), itemButtons(r.id));
+      return answer(`Нагадаю ${when(due)}`);
+    }
     if (!due || due <= Date.now()) return answer();
     if (r.repeat) {
       // регулярне не зсуваємо: створюємо разове нагадування-копію
@@ -208,13 +319,13 @@ async function handleCallback(q) {
   }
 
   if (action === 'open') {
-    await edit(chatId, messageId, card(r), [...itemButtons(r.id), [{ text: '⬅️ До списку', callback_data: 'list' }]]);
+    await edit(chatId, messageId, card(r), [...buttonsFor(r), [{ text: '⬅️ До списку', callback_data: 'list' }]]);
     return answer();
   }
 
   if (action === 'del') {
     await removeReminder(r.id, chatId);
-    await edit(chatId, messageId, `🗑 Видалено:\n<s>${escapeHtml(r.text)}</s>`, [[{ text: '📋 Мої нагадування', callback_data: 'list' }]]);
+    await edit(chatId, messageId, `🗑 Видалено:\n<s>${escapeHtml(r.text)}</s>`, [[{ text: '📋 Мій список', callback_data: 'list' }]]);
     return answer('Видалено');
   }
 
@@ -223,7 +334,7 @@ async function handleCallback(q) {
     await answer();
     return send(
       chatId,
-      `✏️ Змінюємо:\n\n${card(r)}\n\nНапиши новий варіант:\n• <i>завтра о 10</i> — лише час\n• <i>купити 2 банани</i> — лише текст\n• <i>о 18:00 купити хліб</i> — і час, і текст\n\n/cancel — скасувати`
+      `✏️ Змінюємо:\n\n${card(r)}\n\nНапиши новий варіант:\n• <i>завтра о 10</i> — ${r.due ? 'лише час' : 'нагадати в цей час'}\n• <i>купити 2 банани</i> — лише текст\n• <i>о 18:00 купити хліб</i> — і час, і текст\n\n/cancel — скасувати`
     );
   }
 
