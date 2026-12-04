@@ -337,12 +337,29 @@ $('delete').onclick = async () => {
   }
 };
 
-// ---------- Старт ----------
+// ---------- Старт і автооновлення ----------
+let failed = false;
 api('list').catch((err) => {
+  failed = true;
   $('list').innerHTML = '<div class="empty"><div class="big">🔒</div><b></b></div>';
   $('list').querySelector('b').textContent = err.message;
   $('add').hidden = true;
 });
+
+// Тихо оновлює список (наприклад, після нагадування, доданого в чаті)
+let refreshing = false;
+async function refresh() {
+  if (failed || refreshing || document.hidden) return;
+  refreshing = true;
+  try { await api('list'); } catch (e) { /* без звʼязку — спробуємо пізніше */ }
+  refreshing = false;
+}
+// Застосунок розгорнули знову або повернулись у вкладку
+if (tg && tg.onEvent) tg.onEvent('activated', refresh);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+window.addEventListener('focus', refresh);
+// Поки застосунок відкритий — раз на 15 секунд
+setInterval(refresh, 15000);
 </script>
 </body>
 </html>
