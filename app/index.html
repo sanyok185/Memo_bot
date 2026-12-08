@@ -98,7 +98,7 @@
   .switch { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; cursor: pointer; }
   .switch input { width: 22px; height: 22px; accent-color: var(--accent); }
   .tabs { display: flex; background: #181818; border-radius: 11px; padding: 3px; margin: 0 0 16px; }
-  .tabs button { flex: 1; border: 0; background: none; padding: 8px 6px; border-radius: 9px; font-size: 15px; font-weight: 600; cursor: pointer; color: var(--hint); }
+  .tabs button { flex: 1; border: 0; background: none; padding: 8px 4px; border-radius: 9px; font-size: 14px; white-space: nowrap; font-weight: 600; cursor: pointer; color: var(--hint); }
   .tabs button[aria-selected="true"] { background: #2E2E2E; color: var(--text); box-shadow: 0 1px 4px rgba(0,0,0,.12); }
   .tabs .n { font-weight: 500; opacity: .7; margin-left: 4px; }
   .tabs button[aria-selected="true"] .n { color: var(--accent); opacity: 1; }
@@ -116,6 +116,12 @@
   .sub li.on .mini::after { content: "✓"; display: block; text-align: center; color: var(--accent-text); font-size: 13px; font-weight: 700; line-height: 16px; }
   .sub li.on span:last-child { color: var(--hint); text-decoration: line-through; }
   .prog { color: var(--hint); font-weight: 500; font-size: 14px; margin-left: 6px; }
+  .note { display: block; width: 100%; text-align: left; background: var(--card); border: 0; border-radius: var(--radius); padding: 14px; margin-bottom: 10px; cursor: pointer; }
+  .note .body { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 8; -webkit-box-orient: vertical; overflow: hidden; }
+  .note .date { display: block; margin-top: 8px; font-size: 13px; color: var(--hint); }
+  .note:active { filter: brightness(1.15); }
+  body.notemode #addsub, body.notemode #subbox, body.notemode .whenblock { display: none !important; }
+  body.notemode #text { min-height: 180px; }
   .hint { color: var(--hint); font-size: 13px; text-align: center; margin: 4px 0 16px; }
   #editor .shade, #editor .sheet { z-index: 20; }
   .addlink { display: block; background: none; border: 0; padding: 2px 4px; margin: -6px 0 18px; color: var(--link); font-size: 15px; cursor: pointer; text-align: left; }
@@ -130,8 +136,9 @@
 </head>
 <body>
   <nav class="tabs" role="tablist">
-    <button type="button" role="tab" data-tab="tasks">📝 Завдання<span class="n" id="n-tasks"></span></button>
-    <button type="button" role="tab" data-tab="rems">⏰ Нагадування<span class="n" id="n-rems"></span></button>
+    <button type="button" role="tab" data-tab="tasks">Завдання<span class="n" id="n-tasks"></span></button>
+    <button type="button" role="tab" data-tab="rems">Нагадування<span class="n" id="n-rems"></span></button>
+    <button type="button" role="tab" data-tab="notes">Нотатки<span class="n" id="n-notes"></span></button>
   </nav>
   <main id="list"><div class="loading">Завантажую…</div></main>
   <button class="fab" id="add">＋ Додати</button>
@@ -149,6 +156,7 @@
       <div class="field" id="subbox" hidden><textarea id="sublist" maxlength="3000" placeholder="Пункти списку — кожен з нового рядка"></textarea></div>
       <button type="button" class="addlink" id="addsub">＋ Список пунктів (покупки тощо)</button>
 
+      <div class="whenblock">
       <label class="cap">Коли нагадати</label>
       <div class="seg" id="whenopts"></div>
       <div id="custom" hidden>
@@ -163,6 +171,8 @@
         <button type="button" class="addlink" id="reptoggle"></button>
         <div class="seg" id="repeat" hidden></div>
       </div>
+      </div>
+      <button type="button" class="addlink" id="n2t" hidden>📝 Зробити завданням</button>
 
       <div class="err" id="err"></div>
       <button type="submit" class="save" id="save">Зберегти</button>
@@ -308,16 +318,51 @@ function setTab(t) {
 }
 for (const b of document.querySelectorAll('.tabs button')) b.onclick = () => { tap(); setTab(b.dataset.tab); };
 
+function remRow(it, timeText) {
+  const b = document.createElement('button');
+  b.className = 'item';
+  b.type = 'button';
+  b.innerHTML = '<span class="time"></span><span class="txt"></span><span class="chev">›</span>';
+  b.querySelector('.time').textContent = timeText;
+  b.querySelector('.txt').textContent = it.text;
+  fromLine(b.querySelector('.txt'), [
+    it.repeat && `🔁 ${it.repeatLabel} · наступне ${dayTitle(new Date(it.due)).toLowerCase()}`,
+    it.list && it.list.length && `☑️ ${it.list.filter((x) => x.d).length}/${it.list.length}`,
+    it.from && '👤 від ' + it.from,
+  ]);
+  b.onclick = () => openEditor(it);
+  return b;
+}
+
 function render() {
-  const tasks = items.filter((it) => !it.due), rems = items.filter((it) => it.due);
+  const notes = items.filter((it) => it.kind === 'note').sort((a, b) => b.id - a.id);
+  const tasks = items.filter((it) => !it.due && it.kind !== 'note'), rems = items.filter((it) => it.due);
   $('n-tasks').textContent = tasks.length || '';
   $('n-rems').textContent = rems.length || '';
+  $('n-notes').textContent = notes.length || '';
   for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
-  $('add').textContent = tab === 'tasks' ? '＋ Нове завдання' : '＋ Нове нагадування';
+  $('add').textContent = { tasks: '＋ Нове завдання', rems: '＋ Нове нагадування', notes: '＋ Нова нотатка' }[tab];
   const list = $('list');
   list.innerHTML = '';
   const isTasks = tab === 'tasks';
-  const done = doneItems.filter((d) => !!d.timed !== isTasks);
+  const done = tab === 'notes' ? [] : doneItems.filter((d) => !!d.timed !== isTasks);
+
+  if (tab === 'notes') {
+    for (const it of notes) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'note';
+      b.innerHTML = '<span class="body"></span>';
+      b.firstChild.textContent = it.text;
+      if (it.at) {
+        const d = new Date(it.at);
+        b.insertAdjacentHTML('beforeend', `<span class="date">${dayTitle(d)}, ${hm(d)}</span>`);
+      }
+      b.onclick = () => openEditor(it);
+      list.appendChild(b);
+    }
+    if (!notes.length) list.innerHTML = '<div class="empty"><div class="big">💡</div><b>Нотаток немає</b>Записуй сюди думки та ідеї. Або напиши боту: <i>ідея: …</i></div>';
+    return;
+  }
 
   if (isTasks) {
     // Групи за тим, від кого завдання: найбільша група зверху, мої — в кінці
@@ -337,8 +382,10 @@ function render() {
       else { list.appendChild(box); box.style.marginBottom = '18px'; }
     }
   } else {
+    // Разові — по днях; регулярні — окремим блоком нижче
+    const once = rems.filter((it) => !it.repeat), regular = rems.filter((it) => it.repeat);
     const groups = new Map();
-    for (const it of rems) {
+    for (const it of once) {
       const d = new Date(it.due);
       const key = dayKey(d);
       if (!groups.has(key)) groups.set(key, { title: dayTitle(d), items: [] });
@@ -347,18 +394,14 @@ function render() {
     for (const g of groups.values()) {
       const box = document.createElement('div');
       box.className = 'list';
-      for (const it of g.items) {
-        const b = document.createElement('button');
-        b.className = 'item';
-        b.type = 'button';
-        b.innerHTML = '<span class="time"></span><span class="txt"></span><span class="chev">›</span>';
-        b.querySelector('.time').textContent = hm(new Date(it.due));
-        b.querySelector('.txt').textContent = it.text;
-        fromLine(b.querySelector('.txt'), [it.repeat && '🔁 ' + it.repeatLabel, it.list && it.list.length && `☑️ ${it.list.filter((x) => x.d).length}/${it.list.length}`, it.from && '👤 від ' + it.from]);
-        b.onclick = () => openEditor(it);
-        box.appendChild(b);
-      }
+      for (const it of g.items) box.appendChild(remRow(it, hm(new Date(it.due))));
       section(g.title, box);
+    }
+    if (regular.length) {
+      const box = document.createElement('div');
+      box.className = 'list';
+      for (const it of regular) box.appendChild(remRow(it, hm(new Date(it.due))));
+      section('🔁 Регулярні', box);
     }
   }
 
@@ -461,9 +504,14 @@ $('date').oninput = updateWhen;
 $('time').oninput = updateWhen;
 $('addsub').onclick = () => { tap(); $('subbox').hidden = false; $('addsub').hidden = true; $('sublist').focus(); };
 
+let noteMode = false;
 function openEditor(it) {
   editing = it ? it.id : null;
-  $('sheet-title').textContent = !it ? (tab === 'tasks' ? 'Нове завдання' : 'Нове нагадування') : 'Змінити';
+  noteMode = it ? it.kind === 'note' : tab === 'notes';
+  document.body.classList.toggle('notemode', noteMode);
+  $('n2t').hidden = !(it && noteMode);
+  $('text').placeholder = noteMode ? 'Думка, ідея, що завгодно…' : 'Що треба зробити?';
+  $('sheet-title').textContent = noteMode ? (it ? 'Нотатка' : 'Нова нотатка') : !it ? (tab === 'tasks' ? 'Нове завдання' : 'Нове нагадування') : 'Змінити';
   $('text').value = it ? it.text : '';
   const hasList = !!(it && it.list && it.list.length);
   $('sublist').value = hasList ? it.list.map((x) => x.t).join('\n') : '';
@@ -502,6 +550,7 @@ function toast(msg) {
 $('form').onsubmit = async (e) => {
   e.preventDefault();
   const text = $('text').value.trim();
+  if (noteMode) return saveNote();
   const timed = mode !== 'none';
   const list = $('sublist').value.split('\n').map((t) => t.trim()).filter(Boolean)
     .map((t) => ({ t, d: !!(editingList.find((x) => x.t === t) || {}).d }));
@@ -522,6 +571,24 @@ $('form').onsubmit = async (e) => {
     $('save').disabled = false;
   }
 };
+
+async function saveNote(asTask) {
+  const text = $('text').value.trim();
+  if (!text) { $('err').textContent = 'Порожня нотатка.'; haptic('error'); return; }
+  $('save').disabled = true;
+  try {
+    await api(editing ? 'update' : 'add', { id: editing, text, due: null, kind: asTask ? 'task' : 'note' });
+    haptic('success');
+    closeEditor();
+    toast(asTask ? 'Тепер це завдання 📝' : editing ? 'Збережено' : 'Нотатку додано 💡');
+  } catch (err) {
+    $('err').textContent = err.message;
+    haptic('error');
+  } finally {
+    $('save').disabled = false;
+  }
+}
+$('n2t').onclick = () => { tap(); saveNote(true); };
 
 function confirmDelete() {
   return new Promise((ok) => (tg && tg.showConfirm ? tg.showConfirm('Видалити?', ok) : ok(confirm('Видалити?'))));

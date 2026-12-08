@@ -38,7 +38,8 @@ module.exports = async (req, res) => {
         if (!text) return fail('Напиши, про що нагадати.');
         if (due !== null && (!due || due <= Date.now())) return fail('Вибери час у майбутньому.');
         const who = [user.first_name, user.last_name].filter(Boolean).join(' ') || (user.username ? '@' + user.username : String(chatId));
-        await addReminder(chatId, due, text, who, repeat, rd, checklist ? { items: checklist } : {});
+        if (body.kind === 'note') await addReminder(chatId, null, text, who, null, null, { kind: 'note' });
+        else await addReminder(chatId, due, text, who, repeat, rd, checklist ? { items: checklist } : {});
         break;
       }
       case 'update': {
@@ -47,8 +48,11 @@ module.exports = async (req, res) => {
         if (!text) return fail('Напиши, про що нагадати.');
         if (due !== null && (!due || due <= Date.now())) return fail('Вибери час у майбутньому.');
         const { repeat: _old, rd: _oldRd, ...rest } = r;
-        const { items: _oldItems, ...rest2 } = rest;
-        await updateReminder({ ...rest2, text, due, ...(due && repeat ? { repeat, rd } : {}), ...(checklist ? { items: checklist } : {}) });
+        const { items: _oldItems, kind: oldKind, ...rest2 } = rest;
+        // нотатка лишається нотаткою, поки її явно не перетворять на завдання (kind: 'task')
+        const kind = body.kind === 'note' ? 'note' : body.kind === 'task' ? null : oldKind || null;
+        if (kind === 'note') await updateReminder({ ...rest2, text, due: null, kind });
+        else await updateReminder({ ...rest2, text, due, ...(due && repeat ? { repeat, rd } : {}), ...(checklist ? { items: checklist } : {}) });
         break;
       }
       case 'done': {
@@ -79,7 +83,7 @@ module.exports = async (req, res) => {
     return res.status(200).json({
       ok: true,
       ver,
-      items: items.map((r) => ({ id: r.id, due: r.due || null, text: r.text, from: r.from || null, list: r.items || [], repeat: r.due && r.repeat ? r.repeat : null, repeatLabel: r.due ? repeatLabel(r) : '' })),
+      items: items.map((r) => ({ id: r.id, kind: r.kind || null, at: r.at || null, due: r.due || null, text: r.text, from: r.from || null, list: r.items || [], repeat: r.due && r.repeat ? r.repeat : null, repeatLabel: r.due ? repeatLabel(r) : '' })),
       done: done.map((r) => ({ id: r.id, text: r.text, from: r.from || null, list: r.items || [], done: r.done, timed: !!r.due })),
     });
   } catch (e) {

@@ -35,6 +35,11 @@ const SCHEMA = {
         required: ['text'],
       },
     },
+    notes: {
+      type: 'ARRAY',
+      items: { type: 'STRING' },
+      description: 'Думки, ідеї, нотатки — не справи і не нагадування.',
+    },
     clarify: {
       type: 'STRING',
       nullable: true,
@@ -73,7 +78,9 @@ function instructions(nowWall) {
 з усіма уточненнями, з великої літери («Купити яйця, сирок в паучі, пюре. Маркер тонкий чорний» → text «Купити», items [«Яйця», «Сирок в паучі», «Пюре», «Маркер тонкий чорний»]).
 Якщо пункт лише один — items порожній, а все в text («Яйця купити треба бо Ніна снідала омлет» → «Купити яйця»).
 Зовсім різні справи (купити хліб і забрати дитину) — окремі завдання. Якщо є час — це reminders.
-Якщо це не справа (привітання, питання до бота, просто розмова) — reminders = [], tasks = [] і clarify = null.
+Якщо це думка, ідея чи нотатка для себе, а не справа («ідея: зробити бота для…», «прикольно було б…», «цікава думка: …») — notes = [текст майже дослівно,
+лише прибери службові слова «ідея:», «нотатка:» і виправ явні помилки]; reminders = [], tasks = [].
+Якщо це не справа і не нотатка (привітання, питання до бота, просто розмова) — усе порожнє і clarify = null.
 Якщо неясно, що саме треба зробити — clarify = коротке питання.`;
 }
 
@@ -127,7 +134,8 @@ async function aiParse(message, nowWall, forwardedFrom = null) {
       .filter(Boolean)
       .map((t) => (t.one ? { text: `${t.text} ${t.one.replace(/^\p{Lu}/u, (c) => c.toLowerCase())}`, items: [] } : { text: t.text, items: t.items }))
       .slice(0, 10);
-    return { reminders, tasks, clarify: out.clarify ? String(out.clarify).slice(0, 300) : null };
+    const notes = (Array.isArray(out.notes) ? out.notes : []).map((n) => String(n || '').trim().slice(0, 4000)).filter(Boolean).slice(0, 5);
+    return { reminders, tasks, notes, clarify: out.clarify ? String(out.clarify).slice(0, 300) : null };
   } catch (e) {
     console.error('Gemini failed', e.name === 'AbortError' ? 'timeout' : e.message);
     return null;

@@ -14,6 +14,7 @@ module.exports = async (req, res) => {
       commands: [
         { command: 'app', description: 'Відкрити застосунок' },
         { command: 'list', description: 'Усі нагадування' },
+        { command: 'notes', description: 'Мої нотатки та ідеї' },
         { command: 'cancel', description: 'Скасувати зміну' },
         { command: 'help', description: 'Як писати нагадування' },
         { command: 'all', description: 'Нагадування всіх (для власника)' },

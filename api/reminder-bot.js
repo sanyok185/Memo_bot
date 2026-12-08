@@ -45,6 +45,8 @@ const HELP = [
   '📨 Можна пересилати повідомлення від інших — теж збережу як завдання.',
   '🎙 Розумію й голосові (свої та переслані).',
   '',
+  '💡 Нотатки: почни з <i>ідея:</i>, <i>думка:</i> чи <i>нотатка:</i> — збережу у «Нотатки».',
+  '',
   '/list — нагадування й завдання: натисни на будь-яке, щоб змінити чи видалити',
 ].join('\n');
 
@@ -72,7 +74,12 @@ const whenButtons = (id) => [
 ];
 // Пункти списку (покупки тощо): кожен — кнопка, яка відмічає/знімає відмітку
 const checkButtons = (r, id = r.id) => (r.items || []).map((it, i) => [{ text: short(`${it.d ? '✅' : '⬜️'} ${it.t}`, 60), callback_data: `chk:${id}:${i}` }]);
-const buttonsFor = (r, id = r.id) => [...checkButtons(r, id), ...(r.due ? itemButtons(id) : taskButtons(id))];
+const noteButtons = (id) => [[
+  { text: '📝 Зробити завданням', callback_data: `n2t:${id}` },
+  { text: '🗑 Видалити', callback_data: `del:${id}` },
+]];
+const isNote = (r) => r.kind === 'note';
+const buttonsFor = (r, id = r.id) => isNote(r) ? noteButtons(id) : [...checkButtons(r, id), ...(r.due ? itemButtons(id) : taskButtons(id))];
 
 const rep = (r) => (r.repeat ? `\n🔁 ${repeatLabel(r)}` : '');
 const fromLine = (r) => (r.from ? `\n👤 від ${escapeHtml(r.from)}` : '');
@@ -80,7 +87,9 @@ const fromLine = (r) => (r.from ? `\n👤 від ${escapeHtml(r.from)}` : '');
 const progress = (r) => (r.items && r.items.length ? ` (${r.items.filter((x) => x.d).length}/${r.items.length})` : '');
 const listHint = (r) => (r.items && r.items.length ? '\n\n<i>Натискай на пункти, щоб відмітити:</i>' : '');
 const card = (r, icon = '📌') =>
-  r.due
+  isNote(r)
+    ? `💡 ${escapeHtml(r.text)}`
+    : r.due
     ? `${icon} <b>${escapeHtml(r.text)}</b>${progress(r)}\n🕒 ${when(r.due)}${rep(r)}${fromLine(r)}${listHint(r)}`
     : `📝 <b>${escapeHtml(r.text)}</b>${progress(r)}${fromLine(r)}${listHint(r)}`;
 
@@ -146,7 +155,10 @@ async function listView(chatId) {
   const [items, done] = await Promise.all([listReminders(chatId), listDone(chatId)]);
   const doneBtn = done.length ? [[{ text: `✅ Виконані (${done.length})`, callback_data: 'donelist' }]] : [];
   if (!items.length) return { text: 'Поки нічого немає. Напиши, що й коли нагадати 🙂', keyboard: doneBtn };
-  const rems = items.filter((r) => r.due), tasks = items.filter((r) => !r.due);
+  const notes = items.filter(isNote);
+  const notesBtn = notes.length ? [[{ text: `💡 Нотатки (${notes.length})`, callback_data: 'notes' }]] : [];
+  const rems = items.filter((r) => r.due), tasks = items.filter((r) => !r.due && !isNote(r));
+  if (!rems.length && !tasks.length) return { text: 'Справ немає 🙂 Напиши, що й коли нагадати.', keyboard: [...notesBtn, ...doneBtn] };
   const parts = [];
   if (rems.length) parts.push(`⏰ Нагадування: ${rems.length}`);
   if (tasks.length) parts.push(`📝 Завдання: ${tasks.length}`);
@@ -155,8 +167,27 @@ async function listView(chatId) {
     keyboard: [
       ...rems.map((r) => [{ text: short(`${r.repeat ? '🔁 ' : ''}${when(r.due)} · ${r.text}`, 60), callback_data: `open:${r.id}` }]),
       ...tasks.map((r) => [{ text: short(`📝 ${r.text}${progress(r)}`, 60), callback_data: `open:${r.id}` }]),
+      ...notesBtn,
       ...doneBtn,
     ],
+  };
+}
+
+// Нотатка: «ідея: …», «думка: …», «нотатка: …», 💡 …
+const NOTE_RX = /^\s*(?:💡|📝)?\s*(?:нотатк[аи]|замітк[аи]|ідея|ідеї|думка|думки|note)\s*[:\-–—.]\s*/iu;
+async function saveNote(chatId, text, who) {
+  const t = capital(text).slice(0, 4000);
+  const id = await addReminder(chatId, null, t, who, null, null, { kind: 'note' });
+  return send(chatId, `💡 Нотатку збережено\n\n${escapeHtml(t)}`, noteButtons(id));
+}
+
+async function notesView(chatId) {
+  const notes = (await listReminders(chatId)).filter(isNote).sort((a, b) => b.id - a.id).slice(0, 15);
+  if (!notes.length) return { text: 'Нотаток поки немає. Напиши, наприклад: <i>ідея: …</i>', keyboard: [[{ text: '⬅️ До списку', callback_data: 'list' }]] };
+  const body = notes.map((n) => `💡 ${escapeHtml(short(n.text, 300))}`).join('\n\n');
+  return {
+    text: `<b>Нотатки</b>\n\n${body}\n\nЗручніше читати й редагувати — в застосунку.`,
+    keyboard: [...(appButton() || []), [{ text: '⬅️ До списку', callback_data: 'list' }]],
   };
 }
 
@@ -165,8 +196,8 @@ async function offerTask(chatId, text, intro) {
   await redis('SET', `rem:pending:${chatId}`, capital(text), 'EX', 900);
   return send(
     chatId,
-    `${intro}\n\nМожу записати це як завдання без часу, або напиши ще раз із часом, наприклад: <i>завтра о 10 …</i>\n\n/help — приклади`,
-    [[{ text: '📝 Записати як завдання', callback_data: 'savetask:0' }]]
+    `${intro}\n\nМожу записати це як завдання без часу чи як нотатку, або напиши ще раз із часом, наприклад: <i>завтра о 10 …</i>\n\n/help — приклади`,
+    [[{ text: '📝 Як завдання', callback_data: 'savetask:0' }, { text: '💡 Як нотатку', callback_data: 'savenote:0' }]]
   );
 }
 
@@ -240,13 +271,26 @@ async function handleMessage(msg) {
     return send(chatId, ok ? `🗑 Видалив нагадування №${id}.` : `Нагадування №${id} не знайдено.`);
   }
 
+  const from = msg.from || {};
+  const who = [from.first_name, from.last_name].filter(Boolean).join(' ') || (from.username ? '@' + from.username : String(chatId));
+
+  // Нотатки: /note текст або «ідея: …»
+  if (command === '/note' || command === '/notes') {
+    const body = text.replace(/^\/\S+\s*/, '').trim();
+    if (body) return saveNote(chatId, body, who);
+    const v = await notesView(chatId);
+    return send(chatId, v.text, v.keyboard);
+  }
+  if (!fwd && NOTE_RX.test(text) && text.replace(NOTE_RX, '').trim()) {
+    await clearPendingEdit(chatId);
+    return saveNote(chatId, text.replace(NOTE_RX, ''), who);
+  }
+
   if (command) return send(chatId, HELP);
 
   const now = Date.now();
   const result = parse(text, now);
 
-  const from = msg.from || {};
-  const who = [from.first_name, from.last_name].filter(Boolean).join(' ') || (from.username ? '@' + from.username : String(chatId));
 
   // Переслане повідомлення (наприклад, від дружини) → завдання або нагадування «від неї»
   if (fwd) {
@@ -294,6 +338,11 @@ async function handleMessage(msg) {
     await clearPendingEdit(chatId);
     const r = await getReminder(editId);
     if (!r || r.chatId !== chatId) return send(chatId, 'Цього нагадування вже немає (можливо, воно вже спрацювало).');
+    if (isNote(r)) {
+      r.text = text.slice(0, 4000);
+      await updateReminder(r);
+      return send(chatId, `✏️ Змінено\n\n${card(r)}`, buttonsFor(r));
+    }
     if (result && result.error) return send(chatId, 'Такої дати чи часу не існує. Натисни «Змінити» ще раз.');
     if (result) {
       if (result.due <= now) return send(chatId, 'Цей час уже минув. Натисни «Змінити» ще раз.');
@@ -316,6 +365,10 @@ async function handleMessage(msg) {
         const id = await addReminder(chatId, it.due, it.text, who, it.repeat, it.rd);
         await send(chatId, card(it, '✅'), itemButtons(id));
       }
+    }
+    if (ai.notes && ai.notes.length && !items.length && !ai.reminders.length && !ai.tasks.length) {
+      for (const n of ai.notes) await saveNote(chatId, n, who);
+      return;
     }
     if (ai.tasks.length && !items.length && !ai.reminders.length) {
       for (const t of ai.tasks) await saveTask(chatId, t, who);
@@ -371,6 +424,22 @@ async function handleCallback(q) {
     return answer('Повернув у список ↩️');
   }
 
+  if (action === 'notes') {
+    const v = await notesView(chatId);
+    await edit(chatId, messageId, v.text, v.keyboard);
+    return answer();
+  }
+
+  if (action === 'savenote') {
+    const t = await redis('GET', `rem:pending:${chatId}`);
+    if (!t) return answer('Не знайшов текст, напиши ще раз');
+    await redis('DEL', `rem:pending:${chatId}`);
+    const from = q.from || {};
+    const id = await addReminder(chatId, null, t, from.first_name || String(chatId), null, null, { kind: 'note' });
+    await edit(chatId, messageId, `💡 Нотатку збережено\n\n${escapeHtml(t)}`, noteButtons(id));
+    return answer('Збережено 💡');
+  }
+
   if (action === 'savetask') {
     const t = await redis('GET', `rem:pending:${chatId}`);
     if (!t) return answer('Не знайшов текст, напиши ще раз');
@@ -407,6 +476,14 @@ async function handleCallback(q) {
     await redis('SET', `rem:aliasfor:${chatId}`, r.from, 'EX', 900);
     await answer();
     return send(chatId, `Як підписувати «${escapeHtml(r.from)}»? Напиши, наприклад: <i>Кохана 💎</i>\n\n/cancel — скасувати`);
+  }
+
+  if (action === 'n2t') {
+    const { kind, ...rest } = r;
+    const task = { ...rest, due: null, text: capital(r.text.split('\n')[0]).slice(0, 1000) };
+    await updateReminder(task);
+    await edit(chatId, messageId, card(task), buttonsFor(task));
+    return answer('Тепер це завдання 📝');
   }
 
   if (action === 'chk') {
@@ -471,7 +548,7 @@ async function handleCallback(q) {
     await answer();
     return send(
       chatId,
-      `✏️ Змінюємо:\n\n${card(r)}\n\nНапиши новий варіант:\n• <i>завтра о 10</i> — ${r.due ? 'лише час' : 'нагадати в цей час'}\n• <i>купити 2 банани</i> — лише текст\n• <i>о 18:00 купити хліб</i> — і час, і текст\n\n/cancel — скасувати`
+      isNote(r) ? `✏️ Змінюємо нотатку:\n\n${card(r)}\n\nНапиши новий текст.\n\n/cancel — скасувати` : `✏️ Змінюємо:\n\n${card(r)}\n\nНапиши новий варіант:\n• <i>завтра о 10</i> — ${r.due ? 'лише час' : 'нагадати в цей час'}\n• <i>купити 2 банани</i> — лише текст\n• <i>о 18:00 купити хліб</i> — і час, і текст\n\n/cancel — скасувати`
     );
   }
 

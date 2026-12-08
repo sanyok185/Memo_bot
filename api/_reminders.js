@@ -384,7 +384,7 @@ const getVer = async (chatId) => Number(await redis('GET', `rem:ver:${chatId}`))
 
 async function addReminder(chatId, due, text, who, repeat = null, rd = null, extra = {}) {
   const id = await redis('INCR', 'rem:seq');
-  const data = { chatId, due: due || null, text, who, ...(due && repeat ? { repeat, rd } : {}), ...extra };
+  const data = { chatId, due: due || null, text, who, at: Date.now(), ...(due && repeat ? { repeat, rd } : {}), ...extra };
   await redis('SET', `rem:${id}`, JSON.stringify(data));
   await redis('SADD', `rem:chat:${chatId}`, id);
   if (due) await redis('ZADD', 'rem:due', due, id);
