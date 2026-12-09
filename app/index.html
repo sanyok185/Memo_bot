@@ -101,9 +101,9 @@
   .switch { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; cursor: pointer; }
   .switch input { width: 22px; height: 22px; accent-color: var(--accent); }
   .tabs { display: flex; background: rgba(255,255,255,.06); border-radius: 14px; padding: 3px; margin: 0 0 16px; }
-  .tabs button { flex: 1; border: 0; background: none; padding: 8px 4px; border-radius: 9px; font-size: 14px; white-space: nowrap; font-weight: 600; cursor: pointer; color: var(--hint); }
+  .tabs button { flex: 1 1 auto; border: 0; background: none; padding: 8px 3px; border-radius: 9px; font-size: 13px; white-space: nowrap; min-width: 0; font-weight: 600; cursor: pointer; color: var(--hint); }
   .tabs button[aria-selected="true"] { background: var(--card-2); color: var(--text); box-shadow: 0 2px 10px rgba(0,0,0,.25), inset 0 0 0 1px rgba(77,232,245,.25); border-radius: 11px; }
-  .tabs .n { font-weight: 500; opacity: .7; margin-left: 4px; }
+  .tabs .n { font-weight: 500; opacity: .7; margin-left: 3px; }
   .tabs button[aria-selected="true"] .n { color: var(--glow); opacity: 1; }
   .donehead { display: flex; align-items: center; gap: 6px; width: 100%; margin: 6px 0 6px; padding: 4px; background: none; border: 0; cursor: pointer;
     font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--section-head); }
@@ -141,9 +141,9 @@
   .check.done::after, .sub li.on .mini::after { color: #0B1640; }
   .group h2, .donehead { letter-spacing: .06em; }
   .bot { width: 96px; height: 96px; margin: 0 auto 14px; display: block; filter: drop-shadow(0 6px 18px rgba(77,232,245,.25)); }
-  .toast { position: fixed; left: 50%; top: 14px; transform: translate(-50%, -150%); background: var(--accent); color: var(--accent-text); font-weight: 600;
+  .toast { position: fixed; left: 50%; top: 14px; transform: translate(-50%, -250%); visibility: hidden; background: var(--accent); color: var(--accent-text); font-weight: 600;
     padding: 9px 16px; border-radius: 999px; font-size: 14px; transition: transform .25s; z-index: 10; white-space: nowrap; }
-  .toast.show { transform: translate(-50%, 0); }
+  .toast.show { transform: translate(-50%, 0); visibility: visible; }
   .loading { text-align: center; color: var(--hint); padding: 60px 0; }
 </style>
 </head>
@@ -151,6 +151,7 @@
   <nav class="tabs" role="tablist">
     <button type="button" role="tab" data-tab="tasks">Завдання<span class="n" id="n-tasks"></span></button>
     <button type="button" role="tab" data-tab="rems">Нагадування<span class="n" id="n-rems"></span></button>
+    <button type="button" role="tab" data-tab="reg">Регулярні<span class="n" id="n-reg"></span></button>
     <button type="button" role="tab" data-tab="notes">Нотатки<span class="n" id="n-notes"></span></button>
   </nav>
   <main id="list"><div class="loading">Завантажую…</div></main>
@@ -350,16 +351,30 @@ function remRow(it, timeText) {
 
 function render() {
   const notes = items.filter((it) => it.kind === 'note').sort((a, b) => b.id - a.id);
-  const tasks = items.filter((it) => !it.due && it.kind !== 'note'), rems = items.filter((it) => it.due);
+  const tasks = items.filter((it) => !it.due && it.kind !== 'note');
+  const rems = items.filter((it) => it.due && !it.repeat), regular = items.filter((it) => it.due && it.repeat);
   $('n-tasks').textContent = tasks.length || '';
   $('n-rems').textContent = rems.length || '';
+  $('n-reg').textContent = regular.length || '';
   $('n-notes').textContent = notes.length || '';
   for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
-  $('add').textContent = { tasks: '＋ Нове завдання', rems: '＋ Нове нагадування', notes: '＋ Нова нотатка' }[tab];
+  $('add').textContent = { tasks: '＋ Нове завдання', rems: '＋ Нове нагадування', reg: '＋ Нове регулярне', notes: '＋ Нова нотатка' }[tab] || '＋ Додати';
   const list = $('list');
   list.innerHTML = '';
   const isTasks = tab === 'tasks';
-  const done = tab === 'notes' ? [] : doneItems.filter((d) => !!d.timed !== isTasks);
+  const done = tab === 'tasks' || tab === 'rems' ? doneItems.filter((d) => !!d.timed !== isTasks) : [];
+
+  if (tab === 'reg') {
+    if (regular.length) {
+      const box = document.createElement('div');
+      box.className = 'list';
+      for (const it of regular) box.appendChild(remRow(it, hm(new Date(it.due))));
+      list.appendChild(box);
+    } else {
+      list.innerHTML = '<div class="empty">' + BOT + '<b>Регулярних немає</b>Напиши боту, наприклад: <i>щодня о 8 випити таблетки</i></div>';
+    }
+    return;
+  }
 
   if (tab === 'notes') {
     for (const it of notes) {
@@ -396,10 +411,9 @@ function render() {
       else { list.appendChild(box); box.style.marginBottom = '18px'; }
     }
   } else {
-    // Разові — по днях; регулярні — окремим блоком нижче
-    const once = rems.filter((it) => !it.repeat), regular = rems.filter((it) => it.repeat);
+    // Разові — по днях (регулярні — на своїй вкладці)
     const groups = new Map();
-    for (const it of once) {
+    for (const it of rems) {
       const d = new Date(it.due);
       const key = dayKey(d);
       if (!groups.has(key)) groups.set(key, { title: dayTitle(d), items: [] });
@@ -410,12 +424,6 @@ function render() {
       box.className = 'list';
       for (const it of g.items) box.appendChild(remRow(it, hm(new Date(it.due))));
       section(g.title, box);
-    }
-    if (regular.length) {
-      const box = document.createElement('div');
-      box.className = 'list';
-      for (const it of regular) box.appendChild(remRow(it, hm(new Date(it.due))));
-      section('🔁 Регулярні', box);
     }
   }
 
@@ -525,7 +533,7 @@ function openEditor(it) {
   document.body.classList.toggle('notemode', noteMode);
   $('n2t').hidden = !(it && noteMode);
   $('text').placeholder = noteMode ? 'Думка, ідея, що завгодно…' : 'Що треба зробити?';
-  $('sheet-title').textContent = noteMode ? (it ? 'Нотатка' : 'Нова нотатка') : !it ? (tab === 'tasks' ? 'Нове завдання' : 'Нове нагадування') : 'Змінити';
+  $('sheet-title').textContent = noteMode ? (it ? 'Нотатка' : 'Нова нотатка') : !it ? ({ tasks: 'Нове завдання', reg: 'Нове регулярне' }[tab] || 'Нове нагадування') : 'Змінити';
   $('text').value = it ? it.text : '';
   const hasList = !!(it && it.list && it.list.length);
   $('sublist').value = hasList ? it.list.map((x) => x.t).join('\n') : '';
@@ -533,8 +541,9 @@ function openEditor(it) {
   $('addsub').hidden = hasList;
   editingList = hasList ? it.list : [];
   if (it && it.due) { setWhen(new Date(it.due)); setMode('custom'); }
-  else setMode(!it && tab === 'rems' ? 'tm9' : 'none');
-  setRepeat(it ? it.repeat || null : null, !!(it && it.repeat));
+  else setMode(!it && (tab === 'rems' || tab === 'reg') ? 'tm9' : 'none');
+  if (!it && tab === 'reg') setRepeat('daily', true);
+  else setRepeat(it ? it.repeat || null : null, !!(it && it.repeat));
   $('delete').hidden = !it;
   $('err').textContent = '';
   document.body.style.overflow = 'hidden';
@@ -576,8 +585,9 @@ $('form').onsubmit = async (e) => {
     await api(editing ? 'update' : 'add', { id: editing, text, due, repeat: timed ? repeat : null, list });
     haptic('success');
     closeEditor();
-    const moved = (tab === 'tasks') === timed;
-    toast((editing ? 'Збережено' : 'Додано') + (moved ? (timed ? ' в нагадування ⏰' : ' в завдання 📝') : ''));
+    const dest = !timed ? 'tasks' : repeat ? 'reg' : 'rems';
+    const where = { tasks: ' в завдання 📝', rems: ' в нагадування ⏰', reg: ' в регулярні 🔁' }[dest];
+    toast((editing ? 'Збережено' : 'Додано') + (dest !== tab ? where : ''));
   } catch (err) {
     $('err').textContent = err.message;
     haptic('error');
