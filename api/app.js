@@ -1,6 +1,6 @@
 // API для міні-застосунку в Telegram: список, додавання, зміна й видалення нагадувань.
 const {
-  getVer, verifyInitData, isAllowed, REPEATS, repeatLabel, wall, addReminder, getReminder, updateReminder, listReminders, removeReminder, completeReminder, listDone, reopenReminder,
+  setRegularOff, nextDue, getVer, verifyInitData, isAllowed, REPEATS, repeatLabel, wall, addReminder, getReminder, updateReminder, listReminders, removeReminder, completeReminder, listDone, reopenReminder,
 } = require('./_reminders');
 
 const cleanText = (t) => String(t || '').trim().slice(0, 1000);
@@ -69,6 +69,12 @@ module.exports = async (req, res) => {
         else await updateReminder(r);
         break;
       }
+      case 'toggle': {
+        const r = await getReminder(Number(body.id));
+        if (!r || r.chatId !== chatId || !r.repeat) return fail('Цього нагадування вже немає.', 404);
+        await setRegularOff(r, !r.off);
+        break;
+      }
       case 'undo':
         await reopenReminder(Number(body.id), chatId);
         break;
@@ -80,10 +86,13 @@ module.exports = async (req, res) => {
         return fail('Невідома дія.');
     }
     const [items, done, ver] = await Promise.all([listReminders(chatId), listDone(chatId), getVer(chatId)]);
+    const now = Date.now();
+    // у вимкненого регулярного показуємо наступний час за розкладом, а не той, що вже минув
+    const shownDue = (r) => (r.off && r.repeat && r.due <= now ? nextDue(r, now) : r.due || null);
     return res.status(200).json({
       ok: true,
       ver,
-      items: items.map((r) => ({ id: r.id, kind: r.kind || null, at: r.at || null, due: r.due || null, text: r.text, from: r.from || null, list: r.items || [], repeat: r.due && r.repeat ? r.repeat : null, repeatLabel: r.due ? repeatLabel(r) : '' })),
+      items: items.map((r) => ({ id: r.id, kind: r.kind || null, at: r.at || null, due: shownDue(r), off: !!(r.off && r.repeat), text: r.text, from: r.from || null, list: r.items || [], repeat: r.due && r.repeat ? r.repeat : null, repeatLabel: r.due ? repeatLabel(r) : '' })),
       done: done.map((r) => ({ id: r.id, text: r.text, from: r.from || null, list: r.items || [], done: r.done, timed: !!r.due })),
     });
   } catch (e) {

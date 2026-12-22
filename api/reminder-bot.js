@@ -165,7 +165,7 @@ async function listView(chatId) {
   return {
     text: `${parts.join(' · ')}\nНатисни, щоб змінити, відмітити чи видалити:`,
     keyboard: [
-      ...rems.map((r) => [{ text: short(`${r.repeat ? '🔁 ' : ''}${when(r.due)} · ${r.text}`, 60), callback_data: `open:${r.id}` }]),
+      ...rems.map((r) => [{ text: short(r.off ? `⏸ вимкнено · ${r.text}` : `${r.repeat ? '🔁 ' : ''}${when(r.due)} · ${r.text}`, 60), callback_data: `open:${r.id}` }]),
       ...tasks.map((r) => [{ text: short(`📝 ${r.text}${progress(r)}`, 60), callback_data: `open:${r.id}` }]),
       ...notesBtn,
       ...doneBtn,

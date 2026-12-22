@@ -409,9 +409,10 @@ async function getReminder(id) {
 
 async function updateReminder(r) {
   const { id, ...data } = r;
+  if (!data.repeat) delete data.off; // вимкнути можна лише регулярне
   await redis('SET', `rem:${id}`, JSON.stringify(data)); // SET без EX знімає термін зберігання
   await redis('SADD', `rem:chat:${data.chatId}`, id);
-  if (data.due) await redis('ZADD', 'rem:due', data.due, id);
+  if (data.due && !data.off) await redis('ZADD', 'rem:due', data.due, id);
   else await redis('ZREM', 'rem:due', id);
   await bump(data.chatId);
 }
@@ -500,6 +501,15 @@ async function reopenReminder(id, chatId, nowMs = Date.now()) {
   return rest;
 }
 
+// Вмикає або вимикає регулярне нагадування. Увімкнене знову нагадає в найближчий час за розкладом.
+async function setRegularOff(r, off, nowMs = Date.now()) {
+  if (!r.repeat) return r;
+  const upd = { ...r, off: !!off };
+  if (!off) { delete upd.off; if (upd.due <= nowMs) upd.due = nextDue(upd, nowMs); }
+  await updateReminder(upd);
+  return upd;
+}
+
 // Надсилає всі нагадування, час яких настав
 async function fireDue(nowMs) {
   const ids = (await redis('ZRANGEBYSCORE', 'rem:due', 0, nowMs)) || [];
@@ -510,6 +520,7 @@ async function fireDue(nowMs) {
     const raw = await redis('GET', `rem:${id}`);
     if (!raw) continue;
     const rem = { id, ...JSON.parse(raw) };
+    if (rem.off) continue; // регулярне вимкнене — не нагадуємо
     const { chatId, text } = rem;
     let note = '';
     if (rem.repeat) {
@@ -557,4 +568,4 @@ function verifyInitData(initData, maxAgeSec = 7 * 86400) {
 const isAdmin = (chatId) => String(chatId) === String(process.env.ADMIN_CHAT_ID || '').trim();
 const isAllowed = (chatId) => !ALLOWED.length || ALLOWED.includes(String(chatId));
 
-module.exports = { bump, getVer, when, redis, tomorrowAt, todayAt, parse, parseFull, fromAi, repeatLabel, REPEATS, wall, fmt, send, edit, tg, getReminder, updateReminder, setPendingEdit, getPendingEdit, clearPendingEdit, escapeHtml, addReminder, listReminders, listAll, removeReminder, completeReminder, listDone, reopenReminder, fireDue, isAllowed, isAdmin, verifyInitData };
+module.exports = { setRegularOff, nextDue, bump, getVer, when, redis, tomorrowAt, todayAt, parse, parseFull, fromAi, repeatLabel, REPEATS, wall, fmt, send, edit, tg, getReminder, updateReminder, setPendingEdit, getPendingEdit, clearPendingEdit, escapeHtml, addReminder, listReminders, listAll, removeReminder, completeReminder, listDone, reopenReminder, fireDue, isAllowed, isAdmin, verifyInitData };

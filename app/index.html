@@ -47,6 +47,16 @@
   .tabs button { flex: 1 1 auto; min-width: 0; padding: 8px 4px; border: 0; border-radius: 9px; background: none; cursor: pointer;
     font-size: 13px; font-weight: 500; color: var(--hint); white-space: nowrap; }
   .tabs button[aria-selected="true"] { background: var(--card); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px rgba(16,24,40,.12); }
+  /* Регулярне з перемикачем */
+  .regrow { align-items: center; cursor: default; }
+  .regrow .open { flex: 1; display: flex; gap: 14px; min-width: 0; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; color: inherit; }
+  .regrow.off .time, .regrow.off .txt { color: var(--hint); }
+  .sw { flex: 0 0 44px; width: 44px; height: 26px; border-radius: 13px; border: 0; padding: 0; background: var(--line); position: relative; cursor: pointer; transition: background .2s; }
+  .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff;
+    box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .2s; }
+  .sw[aria-checked="true"] { background: var(--accent); }
+  .sw[aria-checked="true"]::after { transform: translateX(18px); }
+  :root.dark .sw[aria-checked="true"]::after { background: var(--accent-text); }
   .view { display: flex; gap: 2px; padding: 3px; margin: -6px 0 18px; border: 1px solid var(--line); border-radius: 10px; }
   .view button { flex: 1; padding: 6px 8px; border: 0; border-radius: 7px; background: none; cursor: pointer; font-size: 14px; color: var(--hint); }
   .view button[aria-pressed="true"] { background: var(--soft); color: var(--text); font-weight: 600; }
@@ -378,6 +388,31 @@ function remRow(it, timeText) {
   return b;
 }
 
+// Регулярне: натиснув на текст — змінити, перемикач — увімкнути чи вимкнути
+function regRow(it) {
+  const row = document.createElement('div');
+  row.className = 'item regrow' + (it.off ? ' off' : '');
+  row.innerHTML = '<button type="button" class="open"><span class="time"></span><span class="txt"></span></button><button type="button" class="sw" role="switch"></button>';
+  row.querySelector('.time').textContent = hm(new Date(it.due));
+  const txt = row.querySelector('.txt');
+  txt.textContent = it.text;
+  const label = it.repeatLabel[0].toUpperCase() + it.repeatLabel.slice(1);
+  fromLine(txt, [it.off ? label + ' · вимкнено' : `${label} · наступне ${dayTitle(new Date(it.due)).toLowerCase()}`, it.from && 'від ' + it.from]);
+  row.querySelector('.open').onclick = () => openEditor(it);
+  const sw = row.querySelector('.sw');
+  sw.setAttribute('aria-checked', String(!it.off));
+  sw.setAttribute('aria-label', it.off ? 'Увімкнути' : 'Вимкнути');
+  sw.onclick = async () => {
+    const on = it.off; // було вимкнене — вмикаємо
+    sw.setAttribute('aria-checked', String(on));
+    row.classList.toggle('off', !on);
+    tap();
+    try { await api('toggle', { id: it.id }); toast(on ? 'Увімкнено' : 'Вимкнено, не нагадуватиму'); }
+    catch (err) { sw.setAttribute('aria-checked', String(!on)); row.classList.toggle('off', on); toast(err.message); }
+  };
+  return row;
+}
+
 function render() {
   const notes = items.filter((it) => it.kind === 'note').sort((a, b) => b.id - a.id);
   const tasks = items.filter((it) => !it.due && it.kind !== 'note');
@@ -413,7 +448,8 @@ function render() {
     if (regular.length) {
       const box = document.createElement('div');
       box.className = 'list';
-      for (const it of regular) box.appendChild(remRow(it, hm(new Date(it.due))));
+      // увімкнені — за часом, вимкнені — в кінці
+      for (const it of regular.slice().sort((a, b) => !!a.off - !!b.off || a.due - b.due)) box.appendChild(regRow(it));
       list.appendChild(box);
     } else {
       list.insertAdjacentHTML('beforeend', '<div class="empty">' + I_REP + '<b>Регулярних немає</b>Напиши боту, наприклад: <i>щодня о 8 випити таблетки</i></div>');
