@@ -47,6 +47,10 @@
   .tabs button { flex: 1 1 auto; min-width: 0; padding: 8px 4px; border: 0; border-radius: 9px; background: none; cursor: pointer;
     font-size: 13px; font-weight: 500; color: var(--hint); white-space: nowrap; }
   .tabs button[aria-selected="true"] { background: var(--card); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px rgba(16,24,40,.12); }
+  .view { display: flex; gap: 2px; padding: 3px; margin: -6px 0 18px; border: 1px solid var(--line); border-radius: 10px; }
+  .view button { flex: 1; padding: 6px 8px; border: 0; border-radius: 7px; background: none; cursor: pointer; font-size: 14px; color: var(--hint); }
+  .view button[aria-pressed="true"] { background: var(--soft); color: var(--text); font-weight: 600; }
+  .view .n { margin-left: 4px; font-weight: 500; color: var(--hint); }
   .tabs .n { margin-left: 4px; font-weight: 500; color: var(--hint); font-variant-numeric: tabular-nums; }
 
   /* Групи й рядки */
@@ -163,7 +167,6 @@
   <nav class="tabs" role="tablist">
     <button type="button" role="tab" data-tab="tasks">Завдання<span class="n" id="n-tasks"></span></button>
     <button type="button" role="tab" data-tab="rems">Нагадування<span class="n" id="n-rems"></span></button>
-    <button type="button" role="tab" data-tab="reg">Регулярні<span class="n" id="n-reg"></span></button>
     <button type="button" role="tab" data-tab="notes">Нотатки<span class="n" id="n-notes"></span></button>
   </nav>
   <main id="list"><div class="loading">Завантажую…</div></main>
@@ -213,6 +216,9 @@ const $ = (id) => document.getElementById(id);
 let items = [];
 let doneItems = [];
 let tab = localStorage.getItem('tab') || 'tasks';
+let remView = localStorage.getItem('remView') || 'once'; // у «Нагадуваннях»: разові або регулярні
+if (tab === 'reg') { tab = 'rems'; remView = 'reg'; } // колись регулярні були окремою вкладкою
+const view = () => (tab === 'rems' && remView === 'reg' ? 'reg' : tab);
 let showDone = false;
 let editingList = [];
 let ver = null;
@@ -377,24 +383,40 @@ function render() {
   const tasks = items.filter((it) => !it.due && it.kind !== 'note');
   const rems = items.filter((it) => it.due && !it.repeat), regular = items.filter((it) => it.due && it.repeat);
   $('n-tasks').textContent = tasks.length || '';
-  $('n-rems').textContent = rems.length || '';
-  $('n-reg').textContent = regular.length || '';
+  $('n-rems').textContent = rems.length + regular.length || '';
   $('n-notes').textContent = notes.length || '';
   for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
-  $('add').textContent = { tasks: '＋ Нове завдання', rems: '＋ Нове нагадування', reg: '＋ Нове регулярне', notes: '＋ Нова нотатка' }[tab] || '＋ Додати';
+  $('add').textContent = { tasks: '＋ Нове завдання', rems: '＋ Нове нагадування', reg: '＋ Нове регулярне', notes: '＋ Нова нотатка' }[view()] || '＋ Додати';
   const list = $('list');
   list.innerHTML = '';
+
+  // Перемикач «Разові / Регулярні» у вкладці «Нагадування»
+  if (tab === 'rems') {
+    const sw = document.createElement('div');
+    sw.className = 'view';
+    for (const [v, label, n] of [['once', 'Разові', rems.length], ['reg', 'Регулярні', regular.length]]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(remView === v));
+      b.innerHTML = '<span></span><span class="n"></span>';
+      b.firstChild.textContent = label;
+      b.lastChild.textContent = n || '';
+      b.onclick = () => { tap(); remView = v; localStorage.setItem('remView', v); showDone = false; render(); };
+      sw.appendChild(b);
+    }
+    list.appendChild(sw);
+  }
   const isTasks = tab === 'tasks';
   const done = tab === 'tasks' || tab === 'rems' ? doneItems.filter((d) => !!d.timed !== isTasks) : [];
 
-  if (tab === 'reg') {
+  if (view() === 'reg') {
     if (regular.length) {
       const box = document.createElement('div');
       box.className = 'list';
       for (const it of regular) box.appendChild(remRow(it, hm(new Date(it.due))));
       list.appendChild(box);
     } else {
-      list.innerHTML = '<div class="empty">' + I_REP + '<b>Регулярних немає</b>Напиши боту, наприклад: <i>щодня о 8 випити таблетки</i></div>';
+      list.insertAdjacentHTML('beforeend', '<div class="empty">' + I_REP + '<b>Регулярних немає</b>Напиши боту, наприклад: <i>щодня о 8 випити таблетки</i></div>');
     }
     return;
   }
@@ -452,7 +474,7 @@ function render() {
 
   const active = isTasks ? tasks.length : rems.length;
   if (!active) {
-    list.insertAdjacentHTML('afterbegin', isTasks
+    list.insertAdjacentHTML('beforeend', isTasks
       ? '<div class="empty">' + I_TASK + '<b>Завдань немає</b>Перешли боту повідомлення або додай кнопкою внизу.</div>'
       : '<div class="empty">' + I_BELL + '<b>Нагадувань немає</b>Напиши боту, що й коли нагадати, або додай кнопкою внизу.</div>');
   }
@@ -556,7 +578,7 @@ function openEditor(it) {
   document.body.classList.toggle('notemode', noteMode);
   $('n2t').hidden = !(it && noteMode);
   $('text').placeholder = noteMode ? 'Думка, ідея, що завгодно…' : 'Що треба зробити?';
-  $('sheet-title').textContent = noteMode ? (it ? 'Нотатка' : 'Нова нотатка') : !it ? ({ tasks: 'Нове завдання', reg: 'Нове регулярне' }[tab] || 'Нове нагадування') : 'Змінити';
+  $('sheet-title').textContent = noteMode ? (it ? 'Нотатка' : 'Нова нотатка') : !it ? ({ tasks: 'Нове завдання', reg: 'Нове регулярне' }[view()] || 'Нове нагадування') : 'Змінити';
   $('text').value = it ? it.text : '';
   const hasList = !!(it && it.list && it.list.length);
   $('sublist').value = hasList ? it.list.map((x) => x.t).join('\n') : '';
@@ -564,8 +586,8 @@ function openEditor(it) {
   $('addsub').hidden = hasList;
   editingList = hasList ? it.list : [];
   if (it && it.due) { setWhen(new Date(it.due)); setMode('custom'); }
-  else setMode(!it && (tab === 'rems' || tab === 'reg') ? 'tm9' : 'none');
-  if (!it && tab === 'reg') setRepeat('daily', true);
+  else setMode(!it && tab === 'rems' ? 'tm9' : 'none');
+  if (!it && view() === 'reg') setRepeat('daily', true);
   else setRepeat(it ? it.repeat || null : null, !!(it && it.repeat));
   $('delete').hidden = !it;
   $('err').textContent = '';
@@ -610,7 +632,7 @@ $('form').onsubmit = async (e) => {
     closeEditor();
     const dest = !timed ? 'tasks' : repeat ? 'reg' : 'rems';
     const where = { tasks: ' в «Завдання»', rems: ' в «Нагадування»', reg: ' в «Регулярні»' }[dest];
-    toast((editing ? 'Збережено' : 'Додано') + (dest !== tab ? where : ''));
+    toast((editing ? 'Збережено' : 'Додано') + (dest !== view() ? where : ''));
   } catch (err) {
     $('err').textContent = err.message;
     haptic('error');
