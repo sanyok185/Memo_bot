@@ -6,145 +6,157 @@
 <title>Нагадування</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
-  /* Стиль аватарки: синій робот — темно-синій «екран», блакитне світіння, жовтий стікер */
+  /* Стримана палітра: світла й темна тема (як у Telegram) */
   :root {
-    --bg: #0B1640;
-    --card: #15245C;
-    --card-2: #1C2E70;
-    --text: #FFFFFF;
-    --hint: #8FA3D9;
-    --accent: #FFD43B;          /* жовтий стікер — головні кнопки, відмітки */
-    --accent-text: #0B1640;
-    --glow: #4DE8F5;            /* блакитні очі робота — час, посилання, вибране */
-    --link: #4DE8F5;
-    --danger: #FF7A7A;
-    --section-head: #8FA3D9;
-    --line: rgba(255,255,255,.07);
-    --radius: 18px;
+    --bg: #F3F4F6;
+    --card: #FFFFFF;
+    --text: #1D2125;
+    --hint: #6B7280;
+    --line: #E5E7EB;
+    --accent: #2F4A63;          /* приглушений графітово-синій: кнопки, час, відмітки */
+    --accent-text: #FFFFFF;
+    --soft: #E8EDF2;            /* легкий фон для вибраного */
+    --danger: #B4463C;
+    --shadow: 0 1px 2px rgba(16,24,40,.06);
+    --radius: 14px;
+    color-scheme: light;
+  }
+  :root.dark {
+    --bg: #131518;
+    --card: #1C1F23;
+    --text: #E8EAED;
+    --hint: #8C939D;
+    --line: #2A2E33;
+    --accent: #9DB4CC;
+    --accent-text: #131518;
+    --soft: #262C33;
+    --danger: #E08A80;
+    --shadow: none;
     color-scheme: dark;
   }
-  body { background: radial-gradient(120% 60% at 50% -10%, #1A47B8 0%, var(--bg) 55%) fixed; }
   [hidden] { display: none !important; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; background: var(--bg); color: var(--text);
-    font: 16px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; }
-  body { padding: 12px 14px calc(110px + env(safe-area-inset-bottom)); min-height: 100vh; }
+    font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; }
+  body { padding: 12px 14px calc(96px + env(safe-area-inset-bottom)); min-height: 100vh; }
   button, input, textarea { font: inherit; color: inherit; }
 
-  header { display: flex; align-items: baseline; justify-content: space-between; padding: 6px 4px 14px; }
-  h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.02em; }
-  .count { color: var(--hint); font-size: 15px; }
+  /* Вкладки */
+  .tabs { position: sticky; top: 0; z-index: 5; display: flex; gap: 2px; padding: 3px; margin: 0 0 18px;
+    background: var(--soft); border-radius: 12px; }
+  .tabs button { flex: 1 1 auto; min-width: 0; padding: 8px 4px; border: 0; border-radius: 9px; background: none; cursor: pointer;
+    font-size: 13px; font-weight: 500; color: var(--hint); white-space: nowrap; }
+  .tabs button[aria-selected="true"] { background: var(--card); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px rgba(16,24,40,.12); }
+  .tabs .n { margin-left: 4px; font-weight: 500; color: var(--hint); font-variant-numeric: tabular-nums; }
 
-  .group { margin-bottom: 18px; }
-  .group h2 { margin: 0 0 6px 4px; font-size: 13px; font-weight: 600; text-transform: uppercase;
-    letter-spacing: 0.04em; color: var(--section-head); }
-  .list { background: var(--card); border-radius: var(--radius); overflow: hidden; }
-  .item { display: flex; gap: 14px; align-items: flex-start; width: 100%; padding: 12px 14px;
+  /* Групи й рядки */
+  .group { margin-bottom: 20px; }
+  .group h2 { margin: 0 0 8px 4px; font-size: 14px; font-weight: 600; color: var(--hint); }
+  .list { background: var(--card); border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow); }
+  .item { display: flex; gap: 14px; align-items: flex-start; width: 100%; padding: 13px 14px;
     background: none; border: 0; text-align: left; cursor: pointer; position: relative; }
   .item + .item::before { content: ""; position: absolute; top: 0; left: 76px; right: 0; height: 1px; background: var(--line); }
-  .item:active { background: color-mix(in srgb, var(--hint) 12%, transparent); }
-  .time { flex: 0 0 48px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--accent); padding-top: 1px; }
+  .item:active, .task .open:active { background: var(--soft); }
+  .time { flex: 0 0 48px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--accent); }
   .txt { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .chev { color: var(--hint); opacity: .6; padding-top: 1px; }
-  .rep { display: block; margin-top: 3px; font-size: 13px; color: var(--hint); }
-  .seg { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
-  .seg button { border: 0; border-radius: 999px; padding: 8px 13px; font-size: 14px; cursor: pointer; background: var(--card); color: var(--text); }
-  .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
+  .chev { color: var(--hint); opacity: .5; font-size: 20px; line-height: 20px; }
+  .rep { display: block; margin-top: 3px; font-size: 13.5px; color: var(--hint); }
 
-  .empty { text-align: center; color: var(--hint); padding: 70px 24px; }
-  .empty b { display: block; color: var(--text); font-size: 18px; margin-bottom: 6px; }
-  .empty .big { font-size: 46px; margin-bottom: 10px; }
+  /* Завдання з кружечком */
+  .task { display: flex; flex-wrap: wrap; align-items: flex-start; padding: 13px 14px; position: relative; }
+  .task + .task::before { content: ""; position: absolute; top: 0; left: 50px; right: 0; height: 1px; background: var(--line); }
+  .task .open { flex: 1; display: flex; gap: 10px; min-width: 0; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; border-radius: 6px; }
+  .check { flex: 0 0 22px; width: 22px; height: 22px; margin: 0 14px 0 0; border-radius: 50%; border: 1.5px solid #A3A9B1;
+    background: none; cursor: pointer; padding: 0; position: relative; }
+  .check::before { content: ""; position: absolute; inset: -10px; } /* більша зона натискання */
+  .check.done { background: var(--accent); border-color: var(--accent); }
+  .check.done::after { content: ""; position: absolute; left: 6.5px; top: 3px; width: 5px; height: 10px;
+    border: solid var(--accent-text); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+  .task.is-done .txt { color: var(--hint); text-decoration: line-through; }
+  .task.is-done .rep { display: inline-block; width: 100%; text-decoration: none; }
+  .prog { color: var(--hint); font-weight: 400; font-size: 14px; margin-left: 6px; font-variant-numeric: tabular-nums; }
+  .sub { list-style: none; margin: 8px 0 0; padding: 0 0 0 36px; flex-basis: 100%; }
+  .sub li { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; cursor: pointer; }
+  .sub .mini { flex: 0 0 18px; height: 18px; border-radius: 5px; border: 1.5px solid #A3A9B1; margin-top: 2px; position: relative; }
+  .sub li.on .mini { background: var(--accent); border-color: var(--accent); }
+  .sub li.on .mini::after { content: ""; position: absolute; left: 5px; top: 1.5px; width: 4px; height: 9px;
+    border: solid var(--accent-text); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+  .sub li.on span:last-child { color: var(--hint); text-decoration: line-through; }
 
-  .fab { position: fixed; left: 14px; right: 14px; bottom: calc(14px + env(safe-area-inset-bottom));
+  .donehead { display: flex; align-items: center; gap: 8px; width: 100%; margin: 4px 0 8px; padding: 6px 4px; background: none; border: 0; cursor: pointer;
+    font-size: 14px; font-weight: 600; color: var(--hint); }
+  .donehead .arr { display: inline-block; transition: transform .2s; font-size: 18px; line-height: 1; }
+  .donehead.open .arr { transform: rotate(90deg); }
+
+  /* Нотатки */
+  .note { display: block; width: 100%; text-align: left; background: var(--card); border: 0; border-radius: var(--radius); padding: 14px;
+    margin-bottom: 10px; cursor: pointer; box-shadow: var(--shadow); }
+  .note .body { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 8; -webkit-box-orient: vertical; overflow: hidden; }
+  .note .date { display: block; margin-top: 8px; font-size: 13px; color: var(--hint); }
+  .note:active { background: var(--soft); }
+
+  /* Порожньо */
+  .empty { text-align: center; color: var(--hint); padding: 64px 28px; font-size: 15px; }
+  .empty b { display: block; color: var(--text); font-size: 17px; font-weight: 600; margin-bottom: 6px; }
+  .empty i { font-style: normal; color: var(--text); }
+  .ico { width: 48px; height: 48px; margin: 0 auto 14px; display: grid; place-items: center; border-radius: 50%; background: var(--soft); color: var(--accent); }
+  .ico svg { width: 24px; height: 24px; }
+  .hint { color: var(--hint); font-size: 13px; text-align: center; margin: 10px 0 16px; }
+  .loading { text-align: center; color: var(--hint); padding: 60px 0; }
+
+  /* Головна кнопка */
+  .fab { position: fixed; left: 14px; right: 14px; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 6;
     padding: 14px; border: 0; border-radius: var(--radius); background: var(--accent); color: var(--accent-text);
-    font-weight: 600; font-size: 16px; cursor: pointer; box-shadow: 0 6px 20px rgba(0,0,0,.12); }
-  .fab:active { filter: brightness(.95); }
+    font-weight: 600; font-size: 16px; cursor: pointer; box-shadow: 0 4px 14px rgba(16,24,40,.18); }
+  .fab:active, .save:active { opacity: .9; }
 
   /* Нижня панель редагування */
+  #editor .shade, #editor .sheet { z-index: 20; }
   .shade { position: fixed; inset: 0; background: rgba(0,0,0,.35); opacity: 0; pointer-events: none; transition: opacity .2s; }
   .sheet { position: fixed; left: 0; right: 0; bottom: 0; max-height: 92vh; overflow-y: auto;
     background: var(--bg); border-radius: 18px 18px 0 0; padding: 8px 14px calc(18px + env(safe-area-inset-bottom));
-    transform: translateY(105%); transition: transform .25s cubic-bezier(.2,.8,.2,1); }
+    transform: translateY(105%); transition: transform .25s cubic-bezier(.2,.8,.2,1); box-shadow: 0 -8px 30px rgba(0,0,0,.15); }
   .open .shade { opacity: 1; pointer-events: auto; }
   .open .sheet { transform: none; }
-  .grip { width: 38px; height: 5px; border-radius: 3px; background: var(--line); margin: 0 auto 10px; }
+  .grip { width: 36px; height: 5px; border-radius: 3px; background: var(--line); margin: 0 auto 10px; }
   .sheet-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
-  .sheet-head h3 { margin: 0; font-size: 18px; }
-  .link { background: none; border: 0; color: var(--link); padding: 6px 2px; cursor: pointer; font-size: 16px; }
+  .sheet-head h3 { margin: 0; font-size: 18px; font-weight: 600; }
+  .link { background: none; border: 0; color: var(--accent); padding: 6px 2px; cursor: pointer; font-size: 16px; }
 
-  label.cap { display: block; margin: 0 0 6px 4px; font-size: 13px; font-weight: 600; text-transform: uppercase;
-    letter-spacing: 0.04em; color: var(--section-head); }
-  .field { background: var(--card); border-radius: var(--radius); margin-bottom: 16px; overflow: hidden; }
+  label.cap { display: block; margin: 0 0 8px 4px; font-size: 14px; font-weight: 600; color: var(--hint); }
+  .field { background: var(--card); border-radius: var(--radius); margin-bottom: 16px; overflow: hidden; box-shadow: var(--shadow);
+    border: 1px solid transparent; transition: border-color .15s; }
+  .field:focus-within { border-color: var(--accent); }
   textarea { display: block; width: 100%; min-height: 60px; resize: none; border: 0; outline: 0; background: none; padding: 12px 14px; }
+  textarea::placeholder { color: var(--hint); opacity: .8; }
   .row { display: flex; }
-  .row input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; padding: 12px 14px; font-variant-numeric: tabular-nums;
-    min-height: 48px; color-scheme: light dark; }
+  .row input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; padding: 12px 14px; font-variant-numeric: tabular-nums; min-height: 48px; }
   .row input + input { border-left: 1px solid var(--line); }
-  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: -6px 0 18px; }
-  .chip { border: 0; border-radius: 999px; padding: 7px 12px; font-size: 14px; cursor: pointer;
-    background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--link); }
-  .chip:active { filter: brightness(.92); }
-  .when { margin: -8px 4px 16px; color: var(--hint); font-size: 14px; }
+  #custom .field { margin-bottom: 10px; }
+
+  .seg { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .seg button { border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px; font-size: 14px; cursor: pointer; background: var(--card); color: var(--text); }
+  .seg button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 500; }
+  #whenopts { display: grid; grid-template-columns: 1fr 1fr; }
+  #whenopts button { padding: 10px 8px; border-radius: 10px; }
+  .when { margin: -4px 4px 14px; color: var(--hint); font-size: 14px; }
+  .when:empty { display: none; }
+  .addlink { display: block; background: none; border: 0; padding: 4px; margin: -6px 0 16px; color: var(--accent); font-size: 15px; cursor: pointer; text-align: left; }
   .save { width: 100%; padding: 14px; border: 0; border-radius: var(--radius); background: var(--accent); color: var(--accent-text);
     font-weight: 600; font-size: 16px; cursor: pointer; }
   .save:disabled { opacity: .5; }
-  .delete { width: 100%; margin-top: 10px; padding: 13px; border: 0; border-radius: var(--radius); background: var(--card);
-    color: var(--danger); font-size: 16px; cursor: pointer; }
-  .err { color: var(--danger); font-size: 14px; margin: -6px 4px 12px; min-height: 0; }
-
-  .check { flex: 0 0 24px; width: 24px; height: 24px; margin: 0 10px 0 0; border-radius: 50%; border: 2px solid var(--hint);
-    background: none; cursor: pointer; padding: 0; opacity: .7; }
-  .check.done { background: var(--accent); border-color: var(--accent); opacity: 1; }
-  .task { display: flex; flex-wrap: wrap; align-items: flex-start; padding: 12px 14px; position: relative; }
-  .task + .task::before { content: ""; position: absolute; top: 0; left: 48px; right: 0; height: 1px; background: var(--line); }
-  .task .open { flex: 1; display: flex; gap: 10px; min-width: 0; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
-  .switch { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; cursor: pointer; }
-  .switch input { width: 22px; height: 22px; accent-color: var(--accent); }
-  .tabs { display: flex; background: rgba(255,255,255,.06); border-radius: 14px; padding: 3px; margin: 0 0 16px; }
-  .tabs button { flex: 1 1 auto; border: 0; background: none; padding: 8px 3px; border-radius: 9px; font-size: 13px; white-space: nowrap; min-width: 0; font-weight: 600; cursor: pointer; color: var(--hint); }
-  .tabs button[aria-selected="true"] { background: var(--card-2); color: var(--text); box-shadow: 0 2px 10px rgba(0,0,0,.25), inset 0 0 0 1px rgba(77,232,245,.25); border-radius: 11px; }
-  .tabs .n { font-weight: 500; opacity: .7; margin-left: 3px; }
-  .tabs button[aria-selected="true"] .n { color: var(--glow); opacity: 1; }
-  .donehead { display: flex; align-items: center; gap: 6px; width: 100%; margin: 6px 0 6px; padding: 4px; background: none; border: 0; cursor: pointer;
-    font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--section-head); }
-  .donehead .arr { transition: transform .2s; }
-  .donehead.open .arr { transform: rotate(90deg); }
-  .task.is-done .txt { color: var(--hint); text-decoration: line-through; }
-  .task.is-done .rep { display: inline-block; width: 100%; text-decoration: none; }
-  .check.done::after { content: "✓"; color: var(--accent-text); font-size: 15px; font-weight: 700; line-height: 20px; display: block; text-align: center; }
-  .sub { list-style: none; margin: 6px 0 0; padding: 0 0 0 34px; flex-basis: 100%; }
-  .sub li { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; cursor: pointer; }
-  .sub .mini { flex: 0 0 20px; height: 20px; border-radius: 6px; border: 2px solid var(--hint); opacity: .7; margin-top: 1px; }
-  .sub li.on .mini { background: var(--accent); border-color: var(--accent); opacity: 1; }
-  .sub li.on .mini::after { content: "✓"; display: block; text-align: center; color: var(--accent-text); font-size: 13px; font-weight: 700; line-height: 16px; }
-  .sub li.on span:last-child { color: var(--hint); text-decoration: line-through; }
-  .prog { color: var(--hint); font-weight: 500; font-size: 14px; margin-left: 6px; }
-  .note { display: block; width: 100%; text-align: left; background: var(--card); border: 0; border-radius: var(--radius); padding: 14px; margin-bottom: 10px; cursor: pointer; }
-  .note .body { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 8; -webkit-box-orient: vertical; overflow: hidden; }
-  .note .date { display: block; margin-top: 8px; font-size: 13px; color: var(--hint); }
-  .note:active { filter: brightness(1.15); }
+  .dellink { display: block; margin: 12px auto 0; background: none; border: 0; color: var(--danger); font-size: 15px; padding: 8px; cursor: pointer; }
+  .err { color: var(--danger); font-size: 14px; margin: -6px 4px 12px; }
+  .err:empty { display: none; }
   body.notemode #addsub, body.notemode #subbox, body.notemode .whenblock { display: none !important; }
   body.notemode #text { min-height: 180px; }
-  .hint { color: var(--hint); font-size: 13px; text-align: center; margin: 4px 0 16px; }
-  #editor .shade, #editor .sheet { z-index: 20; }
-  .addlink { display: block; background: none; border: 0; padding: 2px 4px; margin: -6px 0 18px; color: var(--link); font-size: 15px; cursor: pointer; text-align: left; }
-  .dellink { display: block; margin: 14px auto 0; background: none; border: 0; color: var(--danger); font-size: 15px; padding: 8px; cursor: pointer; }
-  #custom .field { margin-bottom: 10px; }
-  .when:empty { display: none; }
-  .time { color: var(--glow) !important; text-shadow: 0 0 12px rgba(77,232,245,.35); }
-  .list, .note { border: 1px solid rgba(255,255,255,.06); }
-  .fab, .save { background: linear-gradient(180deg, #FFE066, #FFC928); box-shadow: 0 8px 24px rgba(255,201,40,.25); font-weight: 700; }
-  .sheet { background: #0F1C4D; box-shadow: 0 -10px 40px rgba(0,0,0,.4); }
-  .seg button { background: var(--card); }
-  .seg button[aria-pressed="true"] { background: var(--glow); color: #0B1640; font-weight: 600; }
-  .check.done, .sub li.on .mini { background: var(--accent); border-color: var(--accent); }
-  .check.done::after, .sub li.on .mini::after { color: #0B1640; }
-  .group h2, .donehead { letter-spacing: .06em; }
-  .bot { width: 96px; height: 96px; margin: 0 auto 14px; display: block; filter: drop-shadow(0 6px 18px rgba(77,232,245,.25)); }
-  .toast { position: fixed; left: 50%; top: 14px; transform: translate(-50%, -250%); visibility: hidden; background: var(--accent); color: var(--accent-text); font-weight: 600;
-    padding: 9px 16px; border-radius: 999px; font-size: 14px; transition: transform .25s; z-index: 10; white-space: nowrap; }
-  .toast.show { transform: translate(-50%, 0); visibility: visible; }
-  .loading { text-align: center; color: var(--hint); padding: 60px 0; }
+
+  /* Повідомлення внизу, над кнопкою */
+  .toast { position: fixed; left: 50%; bottom: calc(80px + env(safe-area-inset-bottom)); transform: translate(-50%, 20px); opacity: 0; visibility: hidden;
+    background: #1D2125; color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 14px; z-index: 30; white-space: nowrap;
+    transition: opacity .2s, transform .2s; }
+  :root.dark .toast { background: #E8EAED; color: #131518; }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); visibility: visible; }
 </style>
 </head>
 <body>
@@ -186,7 +198,7 @@
         <div class="seg" id="repeat" hidden></div>
       </div>
       </div>
-      <button type="button" class="addlink" id="n2t" hidden>📝 Зробити завданням</button>
+      <button type="button" class="addlink" id="n2t" hidden>Зробити завданням</button>
 
       <div class="err" id="err"></div>
       <button type="submit" class="save" id="save">Зберегти</button>
@@ -206,10 +218,17 @@ let editingList = [];
 let ver = null;
 let editing = null; // id нагадування, яке змінюємо, або null для нового
 
+// Світла чи темна тема — як у Telegram (у браузері — як у системі)
+function applyTheme() {
+  const dark = tg && tg.colorScheme ? tg.colorScheme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  document.documentElement.classList.toggle('dark', dark);
+  const bg = dark ? '#131518' : '#F3F4F6';
+  try { tg.setHeaderColor(bg); tg.setBackgroundColor(bg); tg.setBottomBarColor && tg.setBottomBarColor(bg); } catch (e) {}
+}
+applyTheme();
 if (tg) {
   tg.ready(); tg.expand();
-  // шапка й низ Telegram — у кольорах застосунку
-  try { tg.setHeaderColor('#123A9E'); tg.setBackgroundColor('#0B1640'); tg.setBottomBarColor && tg.setBottomBarColor('#0B1640'); } catch (e) {}
+  if (tg.onEvent) tg.onEvent('themeChanged', applyTheme);
 }
 const haptic = (type) => { try { tg.HapticFeedback.notificationOccurred(type); } catch (e) {} };
 const tap = () => { try { tg.HapticFeedback.impactOccurred('light'); } catch (e) {} };
@@ -230,7 +249,11 @@ async function api(action, data = {}) {
 }
 
 // ---------- Дати ----------
-const BOT = "<svg class=\"bot\" viewBox=\"0 0 120 120\"><line x1=\"60\" y1=\"22\" x2=\"60\" y2=\"32\" stroke=\"#CFE0FF\" stroke-width=\"3\"/><path d=\"M53 22a7 7 0 0 1 14 0v3H53z\" fill=\"#FFD43B\"/><rect x=\"18\" y=\"52\" width=\"10\" height=\"26\" rx=\"5\" fill=\"#CFE0FF\"/><rect x=\"92\" y=\"52\" width=\"10\" height=\"26\" rx=\"5\" fill=\"#CFE0FF\"/><rect x=\"24\" y=\"32\" width=\"72\" height=\"64\" rx=\"28\" fill=\"#F4F8FF\"/><rect x=\"32\" y=\"42\" width=\"56\" height=\"42\" rx=\"18\" fill=\"#1B2A66\"/><ellipse cx=\"48\" cy=\"60\" rx=\"5\" ry=\"7\" fill=\"#4DE8F5\"/><ellipse cx=\"72\" cy=\"60\" rx=\"5\" ry=\"7\" fill=\"#4DE8F5\"/><path d=\"M52 72q8 6 16 0\" stroke=\"#4DE8F5\" stroke-width=\"3\" fill=\"none\" stroke-linecap=\"round\"/></svg>";
+const ICON = (d) => '<div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg></div>';
+const I_TASK = ICON('<circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/>');
+const I_BELL = ICON('<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>');
+const I_REP = ICON('<path d="M4 12a8 8 0 0 1 14-5.3L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-14 5.3L4 15"/><path d="M4 20v-5h5"/>');
+const I_NOTE = ICON('<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13h7M9 17h5"/>');
 const pad = (n) => String(n).padStart(2, '0');
 const dayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const hm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -291,7 +314,7 @@ function taskRow(it, isDone) {
   const list = it.list || [];
   if (list.length) txt.insertAdjacentHTML('beforeend', `<span class="prog">${list.filter((x) => x.d).length}/${list.length}</span>`);
   // у вкладці «Завдання» автор — у заголовку групи, тож під кожним не пишемо
-  fromLine(txt, [isDone && '✅ ' + doneWhen(it.done)]);
+  fromLine(txt, [isDone && 'Зроблено ' + doneWhen(it.done)]);
   if (list.length && !isDone) {
     const ul = document.createElement('ul');
     ul.className = 'sub';
@@ -305,7 +328,7 @@ function taskRow(it, isDone) {
         li.classList.toggle('on');
         tap();
         const last = !x.d && list.filter((y) => !y.d).length === 1;
-        try { await api('check', { id: it.id, idx }); if (last) { haptic('success'); toast('Усе зроблено 🎉'); } }
+        try { await api('check', { id: it.id, idx }); if (last) { haptic('success'); toast('Усе зроблено'); } }
         catch (err) { li.classList.toggle('on'); toast(err.message); }
       };
       ul.appendChild(li);
@@ -318,7 +341,7 @@ function taskRow(it, isDone) {
   chk.onclick = async () => {
     chk.classList.toggle('done');
     haptic(isDone ? 'warning' : 'success');
-    try { await api(isDone ? 'undo' : 'done', { id: it.id }); toast(isDone ? 'Повернуто ↩️' : 'Зроблено ✅'); }
+    try { await api(isDone ? 'undo' : 'done', { id: it.id }); toast(isDone ? 'Повернуто' : 'Зроблено'); }
     catch (err) { chk.classList.toggle('done'); toast(err.message); }
   };
   row.querySelector('.open').onclick = isDone ? chk.onclick : () => openEditor(it);
@@ -341,9 +364,9 @@ function remRow(it, timeText) {
   b.querySelector('.time').textContent = timeText;
   b.querySelector('.txt').textContent = it.text;
   fromLine(b.querySelector('.txt'), [
-    it.repeat && `🔁 ${it.repeatLabel} · наступне ${dayTitle(new Date(it.due)).toLowerCase()}`,
-    it.list && it.list.length && `☑️ ${it.list.filter((x) => x.d).length}/${it.list.length}`,
-    it.from && '👤 від ' + it.from,
+    it.repeat && `${it.repeatLabel[0].toUpperCase()}${it.repeatLabel.slice(1)} · наступне ${dayTitle(new Date(it.due)).toLowerCase()}`,
+    it.list && it.list.length && `Список ${it.list.filter((x) => x.d).length}/${it.list.length}`,
+    it.from && 'від ' + it.from,
   ]);
   b.onclick = () => openEditor(it);
   return b;
@@ -371,7 +394,7 @@ function render() {
       for (const it of regular) box.appendChild(remRow(it, hm(new Date(it.due))));
       list.appendChild(box);
     } else {
-      list.innerHTML = '<div class="empty">' + BOT + '<b>Регулярних немає</b>Напиши боту, наприклад: <i>щодня о 8 випити таблетки</i></div>';
+      list.innerHTML = '<div class="empty">' + I_REP + '<b>Регулярних немає</b>Напиши боту, наприклад: <i>щодня о 8 випити таблетки</i></div>';
     }
     return;
   }
@@ -389,7 +412,7 @@ function render() {
       b.onclick = () => openEditor(it);
       list.appendChild(b);
     }
-    if (!notes.length) list.innerHTML = '<div class="empty">' + BOT + '<b>Нотаток немає</b>Записуй сюди думки та ідеї. Або напиши боту: <i>ідея: …</i></div>';
+    if (!notes.length) list.innerHTML = '<div class="empty">' + I_NOTE + '<b>Нотаток немає</b>Записуй сюди думки та ідеї. Або напиши боту: <i>ідея: …</i></div>';
     return;
   }
 
@@ -407,7 +430,7 @@ function render() {
       const box = document.createElement('div');
       box.className = 'list';
       for (const it of byFrom.get(k)) box.appendChild(taskRow(it, false));
-      if (showHeads) section(k ? `👤 ${k}` : 'Мої', box);
+      if (showHeads) section(k ? `Від ${k}` : 'Мої', box);
       else { list.appendChild(box); box.style.marginBottom = '18px'; }
     }
   } else {
@@ -430,8 +453,8 @@ function render() {
   const active = isTasks ? tasks.length : rems.length;
   if (!active) {
     list.insertAdjacentHTML('afterbegin', isTasks
-      ? '<div class="empty">' + BOT + '<b>Завдань немає</b>Перешли боту повідомлення або додай кнопкою внизу.</div>'
-      : '<div class="empty">' + BOT + '<b>Нагадувань немає</b>Напиши боту, що й коли нагадати, або додай кнопкою внизу.</div>');
+      ? '<div class="empty">' + I_TASK + '<b>Завдань немає</b>Перешли боту повідомлення або додай кнопкою внизу.</div>'
+      : '<div class="empty">' + I_BELL + '<b>Нагадувань немає</b>Напиши боту, що й коли нагадати, або додай кнопкою внизу.</div>');
   }
 
   if (done.length) {
@@ -480,7 +503,7 @@ function currentDue() {
 }
 function updateWhen() {
   const due = currentDue();
-  $('when').textContent = due === null ? 'Буде у вкладці «Завдання», без сповіщення' : isNaN(due) ? '' : `🔔 ${dayTitle(new Date(due))} о ${hm(new Date(due))}, ${relative(due)}`;
+  $('when').textContent = due === null ? 'Збережу у вкладці «Завдання», без сповіщення' : isNaN(due) ? '' : `Нагадаю: ${dayTitle(new Date(due)).toLowerCase()} о ${hm(new Date(due))}, ${relative(due)}`;
   $('err').textContent = '';
 }
 function setMode(m) {
@@ -512,7 +535,7 @@ function setRepeat(v, open) {
   repeat = v;
   for (const b of $('repeat').children) b.setAttribute('aria-pressed', String((b.dataset.v || null) === v));
   if (open !== undefined) $('repeat').hidden = !open;
-  $('reptoggle').textContent = `🔁 Повторювати: ${REPEATS.find((x) => x[0] === v)[1].toLowerCase()}${$('repeat').hidden ? ' ›' : ''}`;
+  $('reptoggle').textContent = `Повторювати: ${REPEATS.find((x) => x[0] === v)[1].toLowerCase()}${$('repeat').hidden ? ' ›' : ''}`;
 }
 for (const [v, label] of REPEATS) {
   const b = document.createElement('button');
@@ -586,7 +609,7 @@ $('form').onsubmit = async (e) => {
     haptic('success');
     closeEditor();
     const dest = !timed ? 'tasks' : repeat ? 'reg' : 'rems';
-    const where = { tasks: ' в завдання 📝', rems: ' в нагадування ⏰', reg: ' в регулярні 🔁' }[dest];
+    const where = { tasks: ' в «Завдання»', rems: ' в «Нагадування»', reg: ' в «Регулярні»' }[dest];
     toast((editing ? 'Збережено' : 'Додано') + (dest !== tab ? where : ''));
   } catch (err) {
     $('err').textContent = err.message;
@@ -604,7 +627,7 @@ async function saveNote(asTask) {
     await api(editing ? 'update' : 'add', { id: editing, text, due: null, kind: asTask ? 'task' : 'note' });
     haptic('success');
     closeEditor();
-    toast(asTask ? 'Тепер це завдання 📝' : editing ? 'Збережено' : 'Нотатку додано 💡');
+    toast(asTask ? 'Тепер це завдання' : editing ? 'Збережено' : 'Нотатку додано');
   } catch (err) {
     $('err').textContent = err.message;
     haptic('error');
@@ -633,7 +656,7 @@ $('delete').onclick = async () => {
 let failed = false;
 api('list').catch((err) => {
   failed = true;
-  $('list').innerHTML = '<div class="empty"><div class="big">🔒</div><b></b></div>';
+  $('list').innerHTML = '<div class="empty">' + ICON('<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>') + '<b></b></div>';
   $('list').querySelector('b').textContent = err.message;
   $('add').hidden = true;
 });
